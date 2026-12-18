@@ -1,0 +1,6 @@
+const path = require("path");
+
+module.exports = {
+  config: path.resolve("src/db/sequelizeConfig.cjs"),
+  "migrations-path": path.resolve("src/db/migrations"),
+};
