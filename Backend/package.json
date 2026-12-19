@@ -12,7 +12,9 @@
     "db": "node ./db/index.js",
     "migrate": "npx sequelize-cli db:migrate",
     "migrate:status": "npx sequelize-cli db:migrate:status",
-    "seed:admin": "node ./scripts/seedAdmin.js"
+    "seed:admin": "node ./scripts/seedAdmin.js",
+    "seed:jewellery": "node ./scripts/seedJewelleryEcommerce.js",
+    "seed:payroll": "node ./scripts/seedPayroll.js"
   },
   "repository": {
     "type": "git",

@@ -8,6 +8,7 @@ import fileRoutes from "./files/file.routes.js";
 import eventsRoutes from "./events/events.routes.js";
 import reportRoutes from "./reports/report.routes.js";
 import activityRoutes from "./activity/activityLog.routes.js";
+import payrollRoutes from "./payroll/routes/payroll.routes.js";
 
 const router = express.Router();
 
@@ -20,5 +21,6 @@ router.use("/tms/files", fileRoutes);
 router.use("/tms/events", eventsRoutes);
 router.use("/tms/reports", reportRoutes);
 router.use("/tms/activity", activityRoutes);
+router.use("/tms/payroll", payrollRoutes);
 
 export default router;
