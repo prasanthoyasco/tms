@@ -39,7 +39,8 @@ import {
   getReportSummaryApi,
   downloadReportExportApi,
 } from "./service/reportService";
-import Loading from "./loading";
+import { DashboardSkeleton } from "./common/PageSkeleton";
+import { toast } from "sonner";
 
 const COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899"];
 const DEPARTMENTS = ["HR", "Finance", "IT", "Operations", "Marketing", "Sales"];
@@ -73,14 +74,15 @@ export function Reports() {
         ...(fromDate ? { from: fromDate } : {}),
         ...(toDate ? { to: toDate } : {}),
       });
+      toast.success(`Report exported as ${format.toUpperCase()}`);
     } catch (err: any) {
-      alert(err?.response?.data?.message || "Failed to export report");
+      toast.error(err?.response?.data?.message || "Failed to export report");
     } finally {
       setExporting(null);
     }
   };
 
-  if (isLoading && !data) return Loading();
+  if (isLoading && !data) return <DashboardSkeleton />;
 
   if (error) {
     const msg =
@@ -125,7 +127,7 @@ export function Reports() {
             Full server-aggregated performance and productivity insights
           </p>
         </div>
-        <div className="flex gap-2">
+        <div data-tour="reports-exports" className="flex gap-2">
           <Button
             variant="outline"
             onClick={() => handleExport("csv")}
@@ -145,14 +147,14 @@ export function Reports() {
         </div>
       </div>
 
-      <Card>
-        <CardContent className="pt-6">
-          <div className="flex flex-wrap items-center gap-4">
+      <Card data-tour="reports-filters">
+        <CardContent className="p-4 sm:pt-6">
+          <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-3 sm:gap-4">
             <Select
               value={reportType}
               onValueChange={(value: "weekly" | "monthly") => setReportType(value)}
             >
-              <SelectTrigger className="w-40">
+              <SelectTrigger className="w-full sm:w-40">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -161,7 +163,7 @@ export function Reports() {
               </SelectContent>
             </Select>
             <Select value={selectedDepartment} onValueChange={setSelectedDepartment}>
-              <SelectTrigger className="w-56">
+              <SelectTrigger className="w-full sm:w-56">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -173,23 +175,25 @@ export function Reports() {
                 ))}
               </SelectContent>
             </Select>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-gray-500">From</span>
-              <Input
-                type="date"
-                value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="w-40"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-gray-500">To</span>
-              <Input
-                type="date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="w-40"
-              />
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+                <span className="text-xs text-muted-foreground">From</span>
+                <Input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="w-full sm:w-40"
+                />
+              </div>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+                <span className="text-xs text-muted-foreground">To</span>
+                <Input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="w-full sm:w-40"
+                />
+              </div>
             </div>
             {(fromDate || toDate || selectedDepartment !== "All") && (
               <Button
@@ -208,7 +212,7 @@ export function Reports() {
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 md:grid-cols-4">
+      <div data-tour="reports-kpis" className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm">Total Tasks</CardTitle>
@@ -261,23 +265,21 @@ export function Reports() {
         </Card>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div data-tour="reports-charts" className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>Task Status Distribution</CardTitle>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={300}>
+            <ResponsiveContainer width="100%" height={280}>
               <PieChart>
                 <Pie
                   data={taskStatusData}
                   cx="50%"
-                  cy="50%"
-                  labelLine={false}
-                  label={({ name, percent }) =>
-                    `${name}: ${(percent * 100).toFixed(0)}%`
-                  }
-                  outerRadius={100}
+                  cy="44%"
+                  innerRadius={48}
+                  outerRadius={78}
+                  paddingAngle={3}
                   fill="#8884d8"
                   dataKey="value"
                 >
@@ -286,6 +288,7 @@ export function Reports() {
                   ))}
                 </Pie>
                 <Tooltip />
+                <Legend verticalAlign="bottom" height={36} />
               </PieChart>
             </ResponsiveContainer>
           </CardContent>
@@ -369,18 +372,18 @@ export function Reports() {
             {userPerformanceData.map((user, index) => (
               <div
                 key={user.employee_id || index}
-                className="flex items-center justify-between border-b pb-4 last:border-0"
+                className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b pb-4 last:border-0"
               >
-                <div className="flex items-center gap-4">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary font-semibold">
                     <span className="text-sm">{index + 1}</span>
                   </div>
-                  <div>
-                    <p className="text-sm">{user.name}</p>
-                    <p className="text-xs text-gray-500">{user.department}</p>
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">{user.name}</p>
+                    <p className="text-xs text-muted-foreground truncate">{user.department}</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-6 text-sm">
+                <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-6 text-sm pl-12 sm:pl-0">
                   <div className="text-center">
                     <p className="text-gray-500">Tasks</p>
                     <p className="text-lg">
@@ -417,7 +420,7 @@ export function Reports() {
           <div className="space-y-4">
             <div className="rounded-lg border p-4">
               <h3 className="mb-2">Task Statistics</h3>
-              <div className="grid grid-cols-4 gap-4 text-sm">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 text-sm">
                 <div>
                   <p className="text-gray-500">Total</p>
                   <p className="text-lg">{totals.totalTasks}</p>

@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider } from "next-themes";
 import {
   Navigate,
   Route,
@@ -18,6 +19,10 @@ import { getProfileApi, logoutApi } from "./components/service/auth";
 import type { User, UserRole } from "./types";
 import NotFound from "./components/NotFound";
 import LogoLoader from "./components/LogoLoader";
+import { Toaster } from "./components/ui/sonner";
+import { AppBreadcrumbs } from "./components/common/AppBreadcrumbs";
+import { useGlobalShortcuts } from "./lib/useGlobalShortcuts";
+import { OnboardingTour } from "./components/onboarding/OnboardingTour";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -63,6 +68,16 @@ const UserManagement = lazy(() =>
     default: m.UserManagement,
   }))
 );
+const PayrollManagement = lazy(() =>
+  import("./components/PayrollManagement").then((m) => ({
+    default: m.PayrollManagement,
+  }))
+);
+const MyPayslips = lazy(() =>
+  import("./components/MyPayslips").then((m) => ({
+    default: m.MyPayslips,
+  }))
+);
 const Settings = lazy(() =>
   import("./components/Settings").then((m) => ({ default: m.Settings }))
 );
@@ -73,6 +88,8 @@ const PAGE_TO_PATH: Record<string, string> = {
   projects: "/projects",
   attendance: "/attendance",
   timetracking: "/timetracking",
+  payroll: "/payroll",
+  "my-payslips": "/my-payslips",
   reports: "/reports",
   users: "/users",
   settings: "/settings",
@@ -121,7 +138,7 @@ function PageLoader() {
   return (
     <div className="flex h-64 flex-col items-center justify-center gap-3">
       <LogoLoader size={72} label="Loading page..." />
-      <p className="text-sm text-gray-500">Loading...</p>
+      <p className="text-sm text-muted-foreground">Loading...</p>
     </div>
   );
 }
@@ -203,156 +220,190 @@ function App() {
     [navigate]
   );
 
+  useGlobalShortcuts({
+    enabled: Boolean(currentUser),
+    isAdmin:
+      currentUser?.role === "Super Admin" || currentUser?.role === "Admin",
+    onNavigate: handleNavigate,
+  });
+
   if (authLoading) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-gray-50">
-        <LogoLoader size={96} label="Loading application..." />
-        <p className="text-sm text-gray-500">Loading...</p>
-      </div>
+      <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+        <div className="flex h-screen flex-col items-center justify-center gap-3 bg-background text-foreground">
+          <LogoLoader size={96} label="Loading application..." />
+          <p className="text-sm text-muted-foreground">Loading...</p>
+        </div>
+        <Toaster richColors position="top-right" closeButton />
+      </ThemeProvider>
     );
   }
 
   if (!currentUser) {
     return (
-      <Routes>
-        <Route path="/login" element={<Login onLogin={handleLogin} />} />
-        <Route path="*" element={<Navigate to="/login" replace />} />
-      </Routes>
+      <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+        <Routes>
+          <Route path="/login" element={<Login onLogin={handleLogin} />} />
+          <Route path="*" element={<Navigate to="/login" replace />} />
+        </Routes>
+        <Toaster richColors position="top-right" closeButton />
+      </ThemeProvider>
     );
   }
 
   const currentPage = pathToPage(location.pathname);
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <NotificationProvider>
-        <NotificationPermission />
-        <CommandPalette
-          currentUser={currentUser}
-          onNavigate={handleNavigate}
-          onTaskClick={handleTaskClick}
-        />
-        <div className="flex h-screen flex-col bg-gray-50">
-        <Navbar
-          currentUser={currentUser}
-          currentPage={currentPage}
-          onLogout={handleLogout}
-          onNavigate={handleNavigate}
-        />
-        <div className="flex flex-1 overflow-hidden">
-          <Sidebar
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+      <QueryClientProvider client={queryClient}>
+        <NotificationProvider>
+          <NotificationPermission />
+          <CommandPalette
+            currentUser={currentUser}
+            onNavigate={handleNavigate}
+            onTaskClick={handleTaskClick}
+          />
+          <OnboardingTour
+            currentUser={currentUser}
             currentPage={currentPage}
-            userRole={currentUser.role}
-            userDepartment={currentUser.department || ""}
             onNavigate={handleNavigate}
           />
-          <main className="flex-1 overflow-y-auto p-6">
-            <Suspense fallback={<PageLoader />}>
-              <Routes>
-                <Route path="/login" element={<Navigate to="/" replace />} />
-                <Route
-                  path="/"
-                  element={
-                    currentUser.role === "employee" ? (
+          <div className="flex h-[100dvh] overflow-hidden bg-background text-foreground">
+            <Sidebar
+              currentPage={currentPage}
+              userRole={currentUser.role}
+              userDepartment={currentUser.department || ""}
+              onNavigate={handleNavigate}
+            />
+            <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
+              <Navbar
+                currentUser={currentUser}
+                currentPage={currentPage}
+                onLogout={handleLogout}
+                onNavigate={handleNavigate}
+              />
+              <main className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 md:p-6">
+                <div className="md:hidden">
+                  <AppBreadcrumbs />
+                </div>
+                <Suspense fallback={<PageLoader />}>
+                <Routes>
+                  <Route path="/login" element={<Navigate to="/" replace />} />
+                  <Route
+                    path="/"
+                    element={
+                      currentUser.role === "employee" ? (
+                        <EmployeeDashboard
+                          currentUser={currentUser}
+                          onNavigate={handleNavigate}
+                        />
+                      ) : (
+                        <Dashboard
+                          currentUser={currentUser}
+                          onNavigate={handleNavigate}
+                        />
+                      )
+                    }
+                  />
+                  <Route path="/dashboard" element={<Navigate to="/" replace />} />
+                  <Route
+                    path="/employee-dashboard"
+                    element={
                       <EmployeeDashboard
                         currentUser={currentUser}
                         onNavigate={handleNavigate}
                       />
-                    ) : (
-                      <Dashboard
+                    }
+                  />
+                  <Route
+                    path="/tasks"
+                    element={
+                      <TaskBoard
                         currentUser={currentUser}
-                        onNavigate={handleNavigate}
+                        onTaskClick={handleTaskClick}
                       />
-                    )
-                  }
-                />
-                <Route path="/dashboard" element={<Navigate to="/" replace />} />
-                <Route
-                  path="/employee-dashboard"
-                  element={
-                    <EmployeeDashboard
-                      currentUser={currentUser}
-                      onNavigate={handleNavigate}
-                    />
-                  }
-                />
-                <Route
-                  path="/tasks"
-                  element={
-                    <TaskBoard
-                      currentUser={currentUser}
-                      onTaskClick={handleTaskClick}
-                    />
-                  }
-                />
-                <Route
-                  path="/tasks/:taskId"
-                  element={<TaskDetailsRoute currentUser={currentUser} />}
-                />
-                <Route
-                  path="/projects/:projectId/tasks/:taskId"
-                  element={<TaskDetailsRoute currentUser={currentUser} />}
-                />
-                <Route
-                  path="/projects"
-                  element={<Projects currentUser={currentUser} />}
-                />
-                <Route
-                  path="/attendance"
-                  element={<AttendanceManagement currentUser={currentUser} />}
-                />
-                <Route
-                  path="/timetracking"
-                  element={<TimeTracking currentUser={currentUser} />}
-                />
-                <Route
-                  path="/reports"
-                  element={
-                    <ProtectedRoute
-                      user={currentUser}
-                      allowedRoles={["Super Admin", "Admin"]}
-                    >
-                      <Reports />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/users"
-                  element={
-                    <ProtectedRoute
-                      user={currentUser}
-                      allowedRoles={["Super Admin", "Admin"]}
-                    >
-                      <UserManagement currentUser={currentUser} />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/settings"
-                  element={
-                    <Settings
-                      currentUser={currentUser}
-                      onUserUpdated={(updated) => {
-                        setCurrentUser(updated);
-                        localStorage.setItem("user", JSON.stringify(updated));
-                      }}
-                    />
-                  }
-                />
-                <Route path="/profile" element={<Navigate to="/settings" replace />} />
-                <Route path="*" element={<NotFound />} />
-              </Routes>
-            </Suspense>
-          </main>
-        </div>
-        <footer className="border-t bg-white px-6 py-3 text-center">
-          <p className="text-sm text-gray-500">
-            Prepared by Atelier Technologies • Empowering Businesses through Smart Software Solutions.
-          </p>
-        </footer>
-      </div>
-      </NotificationProvider>
-    </QueryClientProvider>
+                    }
+                  />
+                  <Route
+                    path="/tasks/:taskId"
+                    element={<TaskDetailsRoute currentUser={currentUser} />}
+                  />
+                  <Route
+                    path="/projects/:projectId/tasks/:taskId"
+                    element={<TaskDetailsRoute currentUser={currentUser} />}
+                  />
+                  <Route
+                    path="/projects"
+                    element={<Projects currentUser={currentUser} />}
+                  />
+                  <Route
+                    path="/attendance"
+                    element={<AttendanceManagement currentUser={currentUser} />}
+                  />
+                  <Route
+                    path="/timetracking"
+                    element={<TimeTracking currentUser={currentUser} />}
+                  />
+                  <Route
+                    path="/payroll"
+                    element={
+                      <ProtectedRoute
+                        user={currentUser}
+                        allowedRoles={["Super Admin", "Admin"]}
+                      >
+                        <PayrollManagement />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/my-payslips"
+                    element={<MyPayslips />}
+                  />
+                  <Route
+                    path="/reports"
+                    element={
+                      <ProtectedRoute
+                        user={currentUser}
+                        allowedRoles={["Super Admin", "Admin"]}
+                      >
+                        <Reports />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/users"
+                    element={
+                      <ProtectedRoute
+                        user={currentUser}
+                        allowedRoles={["Super Admin", "Admin"]}
+                      >
+                        <UserManagement currentUser={currentUser} />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/settings"
+                    element={
+                      <Settings
+                        currentUser={currentUser}
+                        onUserUpdated={(updated) => {
+                          setCurrentUser(updated);
+                          localStorage.setItem("user", JSON.stringify(updated));
+                        }}
+                      />
+                    }
+                  />
+                  <Route path="/profile" element={<Navigate to="/settings" replace />} />
+                  <Route path="*" element={<NotFound />} />
+                </Routes>
+              </Suspense>
+              </main>
+            </div>
+          </div>
+        </NotificationProvider>
+      </QueryClientProvider>
+      <Toaster richColors position="top-right" closeButton />
+    </ThemeProvider>
   );
 }
 

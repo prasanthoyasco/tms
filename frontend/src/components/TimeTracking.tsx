@@ -1,8 +1,8 @@
-// src/components/TimeTracking.tsx
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Badge } from "./ui/badge";
-import { Button } from "./ui/button";
 import { Progress } from "./ui/progress";
 import {
   Select,
@@ -11,284 +11,278 @@ import {
   SelectTrigger,
   SelectValue,
 } from "./ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "./ui/table";
-import { Play, Pause, Clock, Calendar, TrendingUp } from "lucide-react";
+import { Clock, Calendar, TrendingUp, ArrowUpRight, ListTodo } from "lucide-react";
 
 import type { Task, TimeEntry, User } from "../types";
 import {
   getAttendancesApi,
-  getAttendancesByEmployeeApi,
-  getTodayAttendanceApi,
-  createAttendanceApi,
-  Attendance as APIAttendance,
+  type Attendance as APIAttendance,
 } from "../components/service/attendanceService";
+import { getTasksApi } from "../components/service/task";
+import { unwrapResponse } from "../lib/apiClient";
+import { PageHeader } from "./common/PageHeader";
+import { EmptyState } from "./common/EmptyState";
 
-/**
- * Props expected by the component
- */
 interface TimeTrackingProps {
   tasks?: Task[];
   timeEntries?: TimeEntry[];
   currentUser: User;
 }
 
-/**
- * Helper: normalize various backend shapes to an attendance array
- */
 function normalizeAttendanceResponse(res: any): APIAttendance[] {
-  // patterns seen:
-  // 1) res  === array
-  // 2) res.data === array
-  // 3) res.data.data === array
-  // 4) res.data.rows === array
   if (!res) return [];
-
   if (Array.isArray(res.data?.data)) return res.data.data;
-  
+  if (Array.isArray(res.data)) return res.data;
+  if (Array.isArray(res)) return res;
   return [];
 }
 
-/**
- * Parse a single attendance row into a friendly shape
- */
 function parseAttendance(a: APIAttendance) {
   const checkTimes = Array.isArray(a.check_time) ? a.check_time : [];
   const signIn = a.sign_in ?? (checkTimes[0]?.check_in ?? null);
-  const signOut = a.sign_out ?? (checkTimes.length ? checkTimes[checkTimes.length - 1]?.check_out ?? null : null);
+  const signOut =
+    a.sign_out ??
+    (checkTimes.length ? checkTimes[checkTimes.length - 1]?.check_out ?? null : null);
   return {
     id: a.id,
     employee_id: a.employee_id,
     date: a.date,
     sign_in: signIn,
     sign_out: signOut,
-    duration_hours: typeof a.duration_hours === "number" ? a.duration_hours : (a.duration_hours ? Number(a.duration_hours) : 0),
+    duration_hours:
+      typeof a.duration_hours === "number"
+        ? a.duration_hours
+        : a.duration_hours
+        ? Number(a.duration_hours)
+        : 0,
     check_time: checkTimes,
     raw: a,
   };
 }
 
-export function TimeTracking({ tasks = [], timeEntries = [], currentUser }: TimeTrackingProps) {
-  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<"daily" | "weekly" | "monthly">("daily");
+export function TimeTracking({
+  tasks: propTasks = [],
+  timeEntries = [],
+  currentUser,
+}: TimeTrackingProps) {
+  const navigate = useNavigate();
+  const [viewMode, setViewMode] = useState<"daily" | "weekly" | "monthly">("weekly");
   const [selectedTask, setSelectedTask] = useState<string>("all");
 
   const [attToday, setAttToday] = useState<any[]>([]);
-  const [attWeek, setAttWeek] = useState<any[]>([]);
+  const [attRange, setAttRange] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const today = new Date().toISOString().split("T")[0];
 
-  // compute week range (7 days back inclusive)
-  const weekStart = new Date();
-  weekStart.setDate(weekStart.getDate() - 6); // last 7 days (including today)
-  const weekStartStr = weekStart.toISOString().split("T")[0];
+  // Fetch tasks directly so TimeTracking works even when mounted standalone via router
+  const { data: fetchedTasks = [] } = useQuery({
+    queryKey: ["timetracking-tasks", currentUser.id],
+    queryFn: async () => {
+      const res = await getTasksApi({ limit: 100 });
+      const payload = unwrapResponse<any>(res);
+      const list = Array.isArray(payload)
+        ? payload
+        : Array.isArray(payload?.data)
+        ? payload.data
+        : [];
+      return list.map((t: any): Task => ({
+        ...t,
+        id: t.id,
+        title: t.title ?? "",
+        description: t.description ?? "",
+        status: t.status ?? "Not Started",
+        priority: t.priority ?? "Medium",
+        assignedTo: Array.isArray(t.assigned_to)
+          ? t.assigned_to
+          : t.assigned_to
+          ? [t.assigned_to]
+          : [],
+        project: t.project?.name ?? t.project_name ?? "General",
+        project_id: t.project_id ?? t.project?.id,
+        timeSpent: typeof t.total_hours === "number" ? t.total_hours : 0,
+        estimatedTime:
+          typeof t.estimated_hours === "number"
+            ? t.estimated_hours
+            : typeof t.estimatedTime === "number"
+            ? t.estimatedTime
+            : undefined,
+      }));
+    },
+    staleTime: 30_000,
+  });
+
+  const allTasks = propTasks.length > 0 ? propTasks : fetchedTasks;
 
   useEffect(() => {
-    fetchAttendanceForUser();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser?.id]);
+    async function fetchAttendanceForRange() {
+      if (!currentUser?.id) return;
+      setLoading(true);
+      setError(null);
+      try {
+        const rangeStart = new Date();
+        if (viewMode === "weekly") rangeStart.setDate(rangeStart.getDate() - 6);
+        else if (viewMode === "monthly") rangeStart.setDate(rangeStart.getDate() - 29);
+        const fromStr = viewMode === "daily" ? today : rangeStart.toISOString().split("T")[0];
 
-  async function fetchAttendanceForUser() {
-    if (!currentUser?.id) return;
-    setLoading(true);
-    setError(null);
+        const [todayRes, rangeRes] = await Promise.all([
+          getAttendancesApi({ from_date: today, to_date: today, limit: 50 }),
+          getAttendancesApi({ from_date: fromStr, to_date: today, limit: 500 }),
+        ]);
 
-    try {
-      // fetch today's attendance WITHOUT employee filter
-      const todayRes = await getAttendancesApi({ from_date: today, to_date: today, limit: 50 });
-      const todayArr = normalizeAttendanceResponse(todayRes);
-      setAttToday(todayArr.map(parseAttendance));
-
-      // fetch week range (from weekStartStr to today) WITHOUT employee filter
-      const weekRes = await getAttendancesApi({ from_date: weekStartStr, to_date: today, limit: 500 });
-      const weekArr = normalizeAttendanceResponse(weekRes);
-      setAttWeek(weekArr.map(parseAttendance));
-    } catch (err: any) {
-      console.error("Failed to fetch attendance:", err);
-      setError(err?.message || "Failed to fetch attendance");
-      setAttToday([]);
-      setAttWeek([]);
-    } finally {
-      setLoading(false);
+        setAttToday(normalizeAttendanceResponse(todayRes).map(parseAttendance));
+        setAttRange(normalizeAttendanceResponse(rangeRes).map(parseAttendance));
+      } catch (err: any) {
+        console.error("Failed to fetch attendance:", err);
+        setError(err?.message || "Failed to fetch attendance");
+        setAttToday([]);
+        setAttRange([]);
+      } finally {
+        setLoading(false);
+      }
     }
-  }
 
-  // Total attendance hours for today using attendanceService result
+    fetchAttendanceForRange();
+  }, [currentUser?.id, viewMode, today]);
+
   const attendanceHoursToday = useMemo(() => {
-    if (!attToday || attToday.length === 0) {
-      // fallback to summing timeEntries for today
-      const todayEntries = timeEntries.filter((e) => e.startTime.startsWith(today));
-      return todayEntries.reduce((s, e) => s + (e.duration || 0), 0);
+    if (!attToday.length) {
+      return timeEntries
+        .filter((e) => e.startTime.startsWith(today))
+        .reduce((s, e) => s + (e.duration || 0), 0);
     }
     return attToday.reduce((s, a) => s + (a.duration_hours || 0), 0);
   }, [attToday, timeEntries, today]);
 
-  // Total attendance hours for week
-  const attendanceHoursWeek = useMemo(() => {
-    if (!attWeek || attWeek.length === 0) {
-      // fallback to timeEntries in last 7 days
-      const weekAgo = new Date();
-      weekAgo.setDate(weekAgo.getDate() - 6);
-      const weekEntries = timeEntries.filter((e) => new Date(e.startTime) >= weekAgo);
-      return weekEntries.reduce((s, e) => s + (e.duration || 0), 0);
+  const attendanceHoursRange = useMemo(() => {
+    if (!attRange.length) {
+      return timeEntries.reduce((s, e) => s + (e.duration || 0), 0);
     }
-    return attWeek.reduce((s, a) => s + (a.duration_hours || 0), 0);
-  }, [attWeek, timeEntries]);
+    return attRange.reduce((s, a) => s + (a.duration_hours || 0), 0);
+  }, [attRange, timeEntries]);
 
-  // Tasks filtered for the current user (same logic you had)
-  const myTasks = tasks.filter(
-    (task) =>
-      currentUser.role === "Super Admin" ||
-      currentUser.role === "Admin" ||
-      (Array.isArray(task.assignedTo) && task.assignedTo.includes(currentUser.id))
-  );
+  const currentEmployeeId =
+    currentUser.employee_id || currentUser.employee_profile?.id || "";
 
-  // Build tasksWithTime from timeEntries (task-specific)
-  const tasksWithTime = myTasks.map((task) => {
-    const taskEntries = timeEntries.filter((te) => te.taskId === task.id && te.userId === currentUser.id);
-    const totalTime = taskEntries.reduce((s, e) => s + (e.duration || 0), 0);
-    const estimated = (task.estimatedTime ?? 0);
-    const progress = estimated > 0 ? (totalTime / estimated) * 100 : 0;
-    return {
-      ...task,
-      actualTimeSpent: totalTime,
-      timeProgress: progress,
-    };
-  });
+  const myTasks = useMemo(() => {
+    const isAdmin =
+      currentUser.role === "Super Admin" || currentUser.role === "Admin";
+    if (isAdmin) return allTasks;
+    const myIds = [currentUser.id, currentEmployeeId].filter(Boolean).map(String);
+    return allTasks.filter(
+      (task) =>
+        Array.isArray(task.assignedTo) &&
+        task.assignedTo.map(String).some((id) => myIds.includes(id))
+    );
+  }, [allTasks, currentUser.role, currentUser.id, currentEmployeeId]);
 
-  // Timer control (local)
-  const handleStartTimer = (taskId: string) => {
-    setActiveTaskId(taskId);
-    console.log("Timer started for task:", taskId);
-    // optionally integrate with your backend time-entry API here
-  };
+  const tasksWithTime = useMemo(() => {
+    return myTasks
+      .filter((t) => selectedTask === "all" || t.id === selectedTask)
+      .map((task) => {
+        const loggedFromEntries = timeEntries
+          .filter((te) => te.taskId === task.id && te.userId === currentUser.id)
+          .reduce((s, e) => s + (e.duration || 0), 0);
+        const totalTime =
+          typeof task.timeSpent === "number" && task.timeSpent > 0
+            ? task.timeSpent
+            : loggedFromEntries;
+        const estimated = task.estimatedTime ?? 0;
+        const progress = estimated > 0 ? Math.min(100, (totalTime / estimated) * 100) : 0;
+        return {
+          ...task,
+          actualTimeSpent: totalTime,
+          timeProgress: progress,
+        };
+      });
+  }, [myTasks, selectedTask, timeEntries, currentUser.id]);
 
-  const handleStopTimer = () => {
-    console.log("Timer stopped for task:", activeTaskId);
-    setActiveTaskId(null);
-    // optionally create time entry on backend here
-  };
-
-  const getTaskStatus = (task: Task) => {
-    if (task.status === "Completed") return "default";
-    if (task.status === "In Progress") return "secondary";
-    return "outline";
-  };
+  const rangeLabel =
+    viewMode === "daily" ? "Today" : viewMode === "weekly" ? "Last 7 Days" : "Last 30 Days";
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-semibold">Time Tracking</h1>
-        <p className="text-gray-500">Track time spent on tasks and projects</p>
-      </div>
+      <PageHeader
+        title="Time Tracking"
+        description="Monitor daily hours, task time budgets, and timesheet summaries"
+      />
 
-      {/* Stats */}
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card className="bg-sky-50 border-sky-100 rounded-3xl shadow-sm hover:shadow-lg">
+      {/* KPI Cards */}
+      <div data-tour="timetracking-stats" className="grid gap-3 sm:gap-4 grid-cols-1 sm:grid-cols-3">
+        <Card className="border-border bg-card shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm">Today's Hours</CardTitle>
-            <Clock className="h-4 w-4 text-blue-600" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl">{attendanceHoursToday.toFixed(1)}h</div>
-            <Progress value={Math.min((attendanceHoursToday / 8) * 100, 100)} className="mt-2" />
-            <p className="text-xs text-gray-500 mt-2">From attendance records</p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-emerald-50 border-emerald-100 rounded-3xl shadow-sm hover:shadow-lg">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm">This Week</CardTitle>
-            <Calendar className="h-4 w-4 text-green-600" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl">{attendanceHoursWeek.toFixed(1)}h</div>
-            <p className="text-xs text-gray-500">Last 7 days (attendance)</p>
-          </CardContent>
-        </Card>
-
-       <Card className="bg-amber-50 border-amber-100 rounded-3xl shadow-sm hover:shadow-lg">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm">Active Tasks</CardTitle>
-            <TrendingUp className="h-4 w-4 text-orange-600" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl">{myTasks.filter((t) => t.status === "In Progress").length}</div>
-            <p className="text-xs text-gray-500">Being tracked</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Active Timer (local) */}
-      {activeTaskId && (
-        <Card className="border-blue-600">
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <CardTitle>Active Timer</CardTitle>
-              <Badge variant="default" className="animate-pulse">
-                Recording...
-              </Badge>
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Today's Hours
+            </CardTitle>
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+              <Clock className="h-4 w-4" />
             </div>
           </CardHeader>
           <CardContent>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm">{myTasks.find((t) => t.id === activeTaskId)?.title}</p>
-                <p className="text-2xl">00:00:00</p>
-              </div>
-              <Button variant="destructive" onClick={handleStopTimer}>
-                <Pause className="mr-2 h-4 w-4" />
-                Stop Timer
-              </Button>
+            <div className="text-2xl font-bold tabular-nums text-foreground">
+              {attendanceHoursToday.toFixed(1)}h
             </div>
-
-            {/* show today's attendance sessions (if any) */}
-            {attToday.length > 0 && (
-              <div className="mt-4">
-                <h4 className="text-sm font-medium">Today's Attendance Sessions</h4>
-                <div className="mt-2">
-                  {attToday[0].check_time && attToday[0].check_time.length > 0 ? (
-                    <table className="w-full text-sm">
-                      <thead>
-                        <tr>
-                          <th className="text-left">Check In</th>
-                          <th className="text-left">Check Out</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {attToday[0].check_time.map((s: any, i: number) => (
-                          <tr key={i}>
-                            <td className="py-1">{s.check_in ?? "-"}</td>
-                            <td className="py-1">{s.check_out ?? "-"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  ) : (
-                    <div className="text-sm text-gray-500">No sessions recorded</div>
-                  )}
-                </div>
-              </div>
-            )}
+            <Progress
+              value={Math.min((attendanceHoursToday / 8) * 100, 100)}
+              className="mt-2 h-2"
+            />
+            <p className="text-xs text-muted-foreground mt-2">
+              {Math.min(100, Math.round((attendanceHoursToday / 8) * 100))}% of 8h daily target
+            </p>
           </CardContent>
         </Card>
-      )}
+
+        <Card className="border-border bg-card shadow-sm">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              {rangeLabel}
+            </CardTitle>
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <Calendar className="h-4 w-4" />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold tabular-nums text-foreground">
+              {attendanceHoursRange.toFixed(1)}h
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              Total logged attendance hours
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card className="border-border bg-card shadow-sm">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Active Tasks
+            </CardTitle>
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
+              <TrendingUp className="h-4 w-4" />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold tabular-nums text-foreground">
+              {myTasks.filter((t) => t.status === "In Progress").length}
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              {myTasks.length} total assigned tasks
+            </p>
+          </CardContent>
+        </Card>
+      </div>
 
       {/* Filters */}
-      <Card>
-        <CardContent className="pt-6">
-          <div className="flex items-center gap-4">
-            <Select value={viewMode} onValueChange={(value: any) => setViewMode(value)}>
-              <SelectTrigger className="w-40">
+      <Card className="border-border bg-card">
+        <CardContent className="p-4">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3">
+            <Select
+              value={viewMode}
+              onValueChange={(value: "daily" | "weekly" | "monthly") =>
+                setViewMode(value)
+              }
+            >
+              <SelectTrigger className="w-full sm:w-40">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -299,7 +293,7 @@ export function TimeTracking({ tasks = [], timeEntries = [], currentUser }: Time
             </Select>
 
             <Select value={selectedTask} onValueChange={setSelectedTask}>
-              <SelectTrigger className="w-60">
+              <SelectTrigger className="w-full sm:w-64">
                 <SelectValue placeholder="All Tasks" />
               </SelectTrigger>
               <SelectContent>
@@ -315,49 +309,153 @@ export function TimeTracking({ tasks = [], timeEntries = [], currentUser }: Time
         </CardContent>
       </Card>
 
-
-      
-
-      {/* Timesheet Summary */}
-      <Card>
+      {/* Task Time Budgets */}
+      <Card data-tour="timetracking-budgets" className="border-border bg-card">
         <CardHeader>
-          <CardTitle>Timesheet Summary</CardTitle>
+          <CardTitle className="text-base font-semibold">
+            Task Time Logs & Estimates
+          </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid gap-4 md:grid-cols-2">
+          {tasksWithTime.length === 0 ? (
+            <EmptyState
+              icon={ListTodo}
+              title="No tasks to track yet"
+              description="Assigned tasks and their logged hours will appear here."
+            />
+          ) : (
+            <div className="divide-y divide-border">
+              {tasksWithTime.slice(0, 12).map((task) => {
+                const overEstimate =
+                  task.estimatedTime && task.actualTimeSpent > task.estimatedTime;
+                return (
+                  <button
+                    key={task.id}
+                    type="button"
+                    onClick={() =>
+                      navigate(
+                        task.project_id
+                          ? `/projects/${task.project_id}/tasks/${task.id}`
+                          : `/tasks/${task.id}`
+                      )
+                    }
+                    className="flex w-full flex-col sm:flex-row sm:items-center justify-between gap-3 py-3.5 px-2 -mx-2 rounded-lg text-left hover:bg-muted/50 transition-colors"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-foreground truncate">
+                          {task.title}
+                        </span>
+                        <Badge variant="secondary" className="text-[11px] shrink-0">
+                          {task.status}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-muted-foreground truncate">
+                        {task.project || "General"}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-4 sm:w-64 shrink-0">
+                      <div className="flex-1 space-y-1">
+                        <div className="flex justify-between text-xs tabular-nums">
+                          <span
+                            className={
+                              overEstimate
+                                ? "font-semibold text-rose-600 dark:text-rose-400"
+                                : "font-medium text-foreground"
+                            }
+                          >
+                            {task.actualTimeSpent.toFixed(1)}h
+                          </span>
+                          <span className="text-muted-foreground">
+                            {task.estimatedTime ? `/ ${task.estimatedTime}h est.` : "No estimate"}
+                          </span>
+                        </div>
+                        {task.estimatedTime ? (
+                          <Progress value={task.timeProgress} className="h-1.5" />
+                        ) : null}
+                      </div>
+                      <ArrowUpRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Timesheet Summary */}
+      <Card data-tour="timetracking-summary" className="border-border bg-card">
+        <CardHeader>
+          <CardTitle className="text-base font-semibold">
+            Timesheet Summary ({rangeLabel})
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-6 md:grid-cols-2">
             <div className="space-y-2">
-              <h3 className="text-sm">Daily Breakdown</h3>
-              <div className="space-y-1 text-sm">
-                {/* Example: render last 5 days from attWeek */}
-                {attWeek.slice(-5).map((d: any) => (
-                  <div key={d.date} className="flex justify-between">
-                    <span className="text-gray-600">{d.date}</span>
-                    <span>{(d.duration_hours || 0).toFixed(1)}h</span>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Daily Breakdown
+              </h3>
+              <div className="divide-y divide-border text-sm">
+                {attRange.slice(-7).map((d: any) => (
+                  <div key={`${d.id}-${d.date}`} className="flex justify-between py-2">
+                    <span className="text-muted-foreground">{d.date}</span>
+                    <span className="font-medium tabular-nums text-foreground">
+                      {(d.duration_hours || 0).toFixed(1)}h
+                    </span>
                   </div>
                 ))}
+                {attRange.length === 0 && (
+                  <p className="text-xs text-muted-foreground py-3">
+                    No attendance logs in this range.
+                  </p>
+                )}
               </div>
             </div>
+
             <div className="space-y-2">
-              <h3 className="text-sm">Project Breakdown</h3>
-              <div className="space-y-1 text-sm">
-                {Array.from(new Set(myTasks.map((t) => t.project))).map((project) => {
-                  const projectTasks = tasksWithTime.filter((t) => t.project === project);
-                  const projectTime = projectTasks.reduce((sum, t) => sum + t.actualTimeSpent, 0);
-                  return (
-                    <div key={project} className="flex justify-between">
-                      <span className="text-gray-600">{project}</span>
-                      <span>{projectTime.toFixed(1)}h</span>
-                    </div>
-                  );
-                })}
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Project Breakdown
+              </h3>
+              <div className="divide-y divide-border text-sm">
+                {Array.from(new Set(myTasks.map((t) => t.project || "General"))).map(
+                  (project) => {
+                    const projectTasks = tasksWithTime.filter(
+                      (t) => (t.project || "General") === project
+                    );
+                    const projectTime = projectTasks.reduce(
+                      (sum, t) => sum + t.actualTimeSpent,
+                      0
+                    );
+                    return (
+                      <div key={project} className="flex justify-between py-2">
+                        <span className="text-muted-foreground truncate pr-4">
+                          {project}
+                        </span>
+                        <span className="font-medium tabular-nums text-foreground shrink-0">
+                          {projectTime.toFixed(1)}h
+                        </span>
+                      </div>
+                    );
+                  }
+                )}
+                {myTasks.length === 0 && (
+                  <p className="text-xs text-muted-foreground py-3">
+                    No project hours recorded yet.
+                  </p>
+                )}
               </div>
             </div>
           </div>
         </CardContent>
       </Card>
 
-      {loading && <div className="text-sm text-gray-500">Loading attendance...</div>}
-      {error && <div className="text-sm text-red-600">Error: {error}</div>}
+      {loading && (
+        <div className="text-xs text-muted-foreground">Refreshing attendance data...</div>
+      )}
+      {error && <div className="text-xs text-destructive">Error: {error}</div>}
     </div>
   );
 }

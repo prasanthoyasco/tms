@@ -14,7 +14,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "./ui/select";
-import { User, Bell, Lock, Palette, Shield, Monitor } from "lucide-react";
+import { User, Bell, Lock, Palette, Shield, Monitor, Compass, RotateCcw } from "lucide-react";
+import { useTheme } from "next-themes";
+import { toast } from "sonner";
+import { triggerGuidedTour, resetGuidedTour } from "./onboarding/OnboardingTour";
 import type { User as UserType } from "../types";
 import {
   changePasswordApi,
@@ -50,6 +53,7 @@ const DEFAULT_PREFS = {
 
 export function Settings({ currentUser, onUserUpdated }: SettingsProps) {
   const storageKey = `tms_prefs_${currentUser.id}`;
+  const { setTheme } = useTheme();
 
   // Editable Profile State (Phase 8.2)
   const [profileUsername, setProfileUsername] = useState(
@@ -142,6 +146,9 @@ export function Settings({ currentUser, onUserUpdated }: SettingsProps) {
           defaultView: extra.defaultView || DEFAULT_PREFS.defaultView,
         };
         setPrefs(merged);
+        if (merged.theme) {
+          setTheme(merged.theme);
+        }
         localStorage.setItem(storageKey, JSON.stringify(merged));
       })
       .catch(() => {});
@@ -191,15 +198,20 @@ export function Settings({ currentUser, onUserUpdated }: SettingsProps) {
         },
       });
       localStorage.setItem(storageKey, JSON.stringify(prefs));
+      setTheme(prefs.theme || "system");
       setPrefsMessage("Preferences saved to your account.");
+      toast.success("Preferences saved to your account.");
     } catch {
       localStorage.setItem(storageKey, JSON.stringify(prefs));
+      setTheme(prefs.theme || "system");
       setPrefsMessage("Saved locally (failed to sync with server).");
+      toast.info("Preferences saved locally.");
     }
   };
 
   const resetPreferences = async () => {
     setPrefs(DEFAULT_PREFS);
+    setTheme(DEFAULT_PREFS.theme);
     localStorage.setItem(storageKey, JSON.stringify(DEFAULT_PREFS));
     try {
       await updateUserPreferencesApi({
@@ -270,8 +282,9 @@ export function Settings({ currentUser, onUserUpdated }: SettingsProps) {
     try {
       await revokeSessionApi(sessionId);
       await loadSessions();
+      toast.success("Session revoked");
     } catch (err: any) {
-      alert(err?.response?.data?.message || "Failed to revoke session");
+      toast.error(err?.response?.data?.message || "Failed to revoke session");
     }
   };
 
@@ -340,21 +353,21 @@ export function Settings({ currentUser, onUserUpdated }: SettingsProps) {
       )}
 
       <Tabs defaultValue="profile" className="space-y-6">
-        <TabsList>
-          <TabsTrigger value="profile">
-            <User className="mr-2 h-4 w-4" />
+        <TabsList data-tour="settings-tabs" className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto h-auto gap-1">
+          <TabsTrigger value="profile" className="text-xs sm:text-sm py-1.5">
+            <User className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
             Profile
           </TabsTrigger>
-          <TabsTrigger value="notifications">
-            <Bell className="mr-2 h-4 w-4" />
+          <TabsTrigger value="notifications" className="text-xs sm:text-sm py-1.5">
+            <Bell className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
             Notifications
           </TabsTrigger>
-          <TabsTrigger value="security">
-            <Lock className="mr-2 h-4 w-4" />
+          <TabsTrigger value="security" className="text-xs sm:text-sm py-1.5">
+            <Lock className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
             Security
           </TabsTrigger>
-          <TabsTrigger value="preferences">
-            <Palette className="mr-2 h-4 w-4" />
+          <TabsTrigger value="preferences" className="text-xs sm:text-sm py-1.5">
+            <Palette className="mr-1.5 sm:mr-2 h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
             Preferences
           </TabsTrigger>
         </TabsList>
@@ -424,6 +437,44 @@ export function Settings({ currentUser, onUserUpdated }: SettingsProps) {
                   </Button>
                 </div>
               </form>
+            </CardContent>
+          </Card>
+
+          <Card data-tour="settings-tour-card" className="mt-6">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Compass className="h-4 w-4 text-primary" />
+                Guided Interface Tour
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-foreground">
+                  Interactive Workspace Walkthrough
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Launch the guided tour anytime or re-enable first-visit page tips for Tasks and Projects.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => resetGuidedTour(false)}
+                >
+                  <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                  Enable Page Tips
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => triggerGuidedTour("dashboard")}
+                >
+                  <Compass className="mr-1.5 h-3.5 w-3.5" />
+                  Start Tour
+                </Button>
+              </div>
             </CardContent>
           </Card>
         </TabsContent>
@@ -608,9 +659,9 @@ export function Settings({ currentUser, onUserUpdated }: SettingsProps) {
           {isAdmin && (
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Shield className="h-4 w-4 text-blue-600" />
-                  Two-Factor Authentication (TOTP)
+                <CardTitle className="flex flex-wrap items-center gap-2">
+                  <Shield className="h-4 w-4 text-primary shrink-0" />
+                  <span>Two-Factor Authentication (TOTP)</span>
                   <Badge variant={totpEnabled ? "default" : "outline"}>
                     {totpEnabled ? "Enabled" : "Disabled"}
                   </Badge>
@@ -714,11 +765,11 @@ export function Settings({ currentUser, onUserUpdated }: SettingsProps) {
                   {sessions.map((s) => (
                     <div
                       key={s.id}
-                      className="flex items-center justify-between gap-4 rounded-lg border p-3 text-sm"
+                      className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4 rounded-lg border p-3 text-sm"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium truncate max-w-md">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium truncate max-w-full sm:max-w-md">
                             {s.user_agent || "Unknown Device"}
                           </span>
                           {s.is_current && <Badge>Current Device</Badge>}
@@ -833,6 +884,25 @@ export function Settings({ currentUser, onUserUpdated }: SettingsProps) {
               </div>
               <Separator />
               <div className="space-y-2">
+                <Label htmlFor="appearance-theme">Appearance / Theme</Label>
+                <Select
+                  value={prefs.theme}
+                  onValueChange={(v) => {
+                    setPrefs((p: typeof DEFAULT_PREFS) => ({ ...p, theme: v }));
+                    setTheme(v);
+                  }}
+                >
+                  <SelectTrigger id="appearance-theme">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="light">Light</SelectItem>
+                    <SelectItem value="dark">Dark</SelectItem>
+                    <SelectItem value="system">System Default</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
                 <Label htmlFor="default-view">Default Task View</Label>
                 <Select
                   value={prefs.defaultView}
@@ -853,11 +923,21 @@ export function Settings({ currentUser, onUserUpdated }: SettingsProps) {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="flex justify-end gap-2">
-                <Button variant="outline" onClick={resetPreferences}>
-                  Reset to Default
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => triggerGuidedTour("dashboard")}
+                >
+                  <Compass className="mr-2 h-4 w-4" />
+                  Restart Guided Tour
                 </Button>
-                <Button onClick={savePreferences}>Save Preferences</Button>
+                <div className="flex gap-2">
+                  <Button variant="outline" onClick={resetPreferences}>
+                    Reset to Default
+                  </Button>
+                  <Button onClick={savePreferences}>Save Preferences</Button>
+                </div>
               </div>
             </CardContent>
           </Card>

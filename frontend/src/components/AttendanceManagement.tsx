@@ -33,6 +33,8 @@ import {
   DialogTrigger,
 } from "./ui/dialog";
 import { LogIn, LogOut, Clock, Download, FileText, User } from "lucide-react";
+import { toast } from "sonner";
+import { PageHeader } from "./common/PageHeader";
 
 import {
   getAttendancesApi,
@@ -87,18 +89,21 @@ export function AttendanceManagement({ users = [], currentUser }: Props) {
   const todayStr = new Date().toISOString().split("T")[0];
 
   useEffect(() => {
-    fetchAttendancesForToday();
+    fetchAttendancesForRange();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [viewMode]);
 
-  async function fetchAttendancesForToday() {
+  async function fetchAttendancesForRange() {
     setLoading(true);
     setError(null);
     try {
-      // Use the service: fetch attendances for today (we pass from_date/to_date)
-      const params = { from_date: todayStr, to_date: todayStr, limit: 500 };
+      const fromDate = new Date();
+      if (viewMode === "weekly") fromDate.setDate(fromDate.getDate() - 6);
+      else if (viewMode === "monthly") fromDate.setDate(fromDate.getDate() - 29);
+      const fromStr = viewMode === "daily" ? todayStr : fromDate.toISOString().split("T")[0];
+
+      const params = { from_date: fromStr, to_date: todayStr, limit: 500 };
       const res = await getAttendancesApi(params);
-      // API expected to return paginated { data: rows } or direct array — normalize:
       const rows: APIAttendance[] = Array.isArray(res.data?.data) ? res.data?.data : (res?.data?.data ?? res) as APIAttendance[];
 
       const normalized = rows.map(toAttendanceRecord);
@@ -142,17 +147,20 @@ export function AttendanceManagement({ users = [], currentUser }: Props) {
   // filtered attendance for UI based on selected user & role
   const filteredAttendance = useMemo(() => {
     let list = attendance;
-    // if current user is Employee (and not manager/admin) show only his
-    if (currentUser?.role === "Employee" && currentUser?.role !== "Manager") {
+    if (currentUser?.role?.toLowerCase() === "employee") {
       list = list.filter((a) => a.userId === currentUser.id);
     } else if (selectedUser !== "all") {
       list = list.filter((a) => a.userId === selectedUser);
     }
-    // viewMode can be used to expand fetching but for now we always display daily
     return list;
-  }, [attendance, currentUser, selectedUser, viewMode]);
+  }, [attendance, currentUser, selectedUser]);
 
-  const todayAttendance = filteredAttendance.filter((a) => a.date === todayStr);
+  const displayedAttendance =
+    viewMode === "daily"
+      ? filteredAttendance.filter((a) => a.date === todayStr)
+      : filteredAttendance;
+
+  const todayAttendance = displayedAttendance;
 
   const totalWorkingHours = todayAttendance.reduce((sum, a) => sum + (a.totalHours || 0), 0);
   const averageWorkingHours = todayAttendance.length > 0 ? totalWorkingHours / todayAttendance.length : 0;
@@ -163,7 +171,10 @@ export function AttendanceManagement({ users = [], currentUser }: Props) {
 
   // handle check-in / check-out
   async function handleCheckIn() {
-    if (!currentUser?.id) return alert("No current user available");
+    if (!currentUser?.id) {
+      toast.error("No current user available");
+      return;
+    }
     try {
       setLoading(true);
       const payload: CreateAttendancePayload = {
@@ -173,17 +184,22 @@ export function AttendanceManagement({ users = [], currentUser }: Props) {
         time: new Date().toLocaleTimeString("en-GB", { hour12: false }), // HH:mm:ss
       };
       await createAttendanceApi(payload);
-      await fetchAttendancesForToday();
+      toast.success("Checked in successfully");
+      await fetchAttendancesForRange();
     } catch (err: any) {
       console.error("Check-in failed:", err);
       setError(err?.message || "Check-in failed");
+      toast.error(err?.message || "Check-in failed");
     } finally {
       setLoading(false);
     }
   }
 
   async function handleCheckOut() {
-    if (!currentUser?.id) return alert("No current user available");
+    if (!currentUser?.id) {
+      toast.error("No current user available");
+      return;
+    }
     try {
       setLoading(true);
       const payload: CreateAttendancePayload = {
@@ -193,10 +209,12 @@ export function AttendanceManagement({ users = [], currentUser }: Props) {
         time: new Date().toLocaleTimeString("en-GB", { hour12: false }),
       };
       await createAttendanceApi(payload);
-      await fetchAttendancesForToday();
+      toast.success("Checked out successfully");
+      await fetchAttendancesForRange();
     } catch (err: any) {
       console.error("Check-out failed:", err);
       setError(err?.message || "Check-out failed");
+      toast.error(err?.message || "Check-out failed");
     } finally {
       setLoading(false);
     }
@@ -205,7 +223,7 @@ export function AttendanceManagement({ users = [], currentUser }: Props) {
   // Export CSV (works in Excel)
   function exportCsv() {
     if (!todayAttendance.length) {
-      alert("No records to export");
+      toast.info("No records to export");
       return;
     }
     const headers = ["Employee", "Date", "Check In", "Check Out", "Total Hours", "Status"];
@@ -250,68 +268,71 @@ export function AttendanceManagement({ users = [], currentUser }: Props) {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold">Attendance Management</h1>
-          <p className="text-gray-500">Track daily attendance and working hours</p>
-        </div>
-        <div className="flex gap-2">
-          
+      <PageHeader
+        title="Attendance Management"
+        description="Track daily attendance and working hours"
+        actions={
           <Button variant="outline" onClick={exportCsv}>
             <Download className="mr-2 h-4 w-4" />
-            Export Excel
+            Export CSV
           </Button>
-        </div>
-      </div>
+        }
+      />
 
       {/* Stats */}
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card className="bg-blue-50 border-blue-100 shadow-sm hover:shadow-lg transition-all rounded-2xl">
+      <div data-tour="attendance-stats" className="grid gap-3 sm:gap-4 grid-cols-1 sm:grid-cols-3">
+        <Card className="border-border bg-card shadow-sm hover:shadow-md transition-shadow">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm">Present Today</CardTitle>
-            <User className="h-4 w-4 text-green-600 animate-bounce" />
+            <CardTitle className="text-sm font-medium text-muted-foreground">Present Today</CardTitle>
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <User className="h-4 w-4" />
+            </div>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl">
+            <div className="text-2xl font-bold tabular-nums text-foreground">
               {todayAttendance.filter((a) => a.status === "present").length}
             </div>
-            <p className="text-xs text-gray-500">
+            <p className="text-xs text-muted-foreground mt-1">
               Out of {users.filter((u) => u.isActive !== false && u.role !== "Client").length} employees
             </p>
           </CardContent>
         </Card>
 
-        <Card className="bg-rose-50 border-rose-100 shadow-sm hover:shadow-lg transition-all rounded-2xl">
+        <Card className="border-border bg-card shadow-sm hover:shadow-md transition-shadow">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm">Avg Working Hours</CardTitle>
-            <Clock className="h-4 w-4 text-blue-600 animate-spin" />
+            <CardTitle className="text-sm font-medium text-muted-foreground">Avg Working Hours</CardTitle>
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+              <Clock className="h-4 w-4" />
+            </div>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl">{averageWorkingHours.toFixed(1)}h</div>
-            <p className="text-xs text-gray-500">Today's average</p>
+            <div className="text-2xl font-bold tabular-nums text-foreground">{averageWorkingHours.toFixed(1)}h</div>
+            <p className="text-xs text-muted-foreground mt-1">Today's average</p>
           </CardContent>
         </Card>
 
-       <Card className="bg-amber-50 border-amber-100 shadow-sm hover:shadow-lg transition-all rounded-2xl">
+        <Card className="border-border bg-card shadow-sm hover:shadow-md transition-shadow">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm">Pending Check-Out</CardTitle>
-            <Clock className="h-4 w-4 text-orange-600 animate-spin" />
+            <CardTitle className="text-sm font-medium text-muted-foreground">Pending Check-Out</CardTitle>
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
+              <Clock className="h-4 w-4" />
+            </div>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl">
+            <div className="text-2xl font-bold tabular-nums text-foreground">
               {todayAttendance.filter((a) => a.status === "pending").length}
             </div>
-            <p className="text-xs text-gray-500">Still working</p>
+            <p className="text-xs text-muted-foreground mt-1">Still working</p>
           </CardContent>
         </Card>
       </div>
 
       {/* Filters */}
-      <Card>
-        <CardContent className="pt-6">
-          <div className="flex items-center gap-4">
+      <Card data-tour="attendance-filters">
+        <CardContent className="p-4 sm:pt-6">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
             <Select value={viewMode} onValueChange={(value: any) => setViewMode(value)}>
-              <SelectTrigger className="w-40">
+              <SelectTrigger className="w-full sm:w-40">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -325,7 +346,7 @@ export function AttendanceManagement({ users = [], currentUser }: Props) {
               currentUser.role === "Admin" ||
               currentUser.role === "Manager") && (
               <Select value={selectedUser} onValueChange={setSelectedUser}>
-                <SelectTrigger className="w-60">
+                <SelectTrigger className="w-full sm:w-60">
                   <SelectValue placeholder="All Users" />
                 </SelectTrigger>
                 <SelectContent>
@@ -346,13 +367,58 @@ export function AttendanceManagement({ users = [], currentUser }: Props) {
         </CardContent>
       </Card>
 
-      {/* Attendance Table */}
-      <Card>
+      {/* Attendance Table (Desktop) + Cards (Mobile) */}
+      <Card data-tour="attendance-records" className="border-border bg-card">
         <CardHeader>
-          <CardTitle>Attendance Records</CardTitle>
+          <CardTitle className="text-base font-semibold">
+            Attendance Records ({todayAttendance.length})
+          </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="overflow-x-auto">
+          {/* Mobile Cards */}
+          <div className="space-y-3 md:hidden">
+            {todayAttendance.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                {loading ? "Loading..." : "No attendance records found"}
+              </p>
+            ) : (
+              todayAttendance.map((record) => (
+                <div
+                  key={record.id}
+                  className="rounded-xl border border-border bg-muted/25 p-3.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-foreground">{record.userName}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {new Date(record.date).toLocaleDateString()}
+                      </p>
+                    </div>
+                    {getStatusBadge(record.status)}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 pt-1 text-xs tabular-nums">
+                    <div>
+                      <span className="text-muted-foreground block">In</span>
+                      <span className="font-medium text-foreground">{record.checkIn || "—"}</span>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block">Out</span>
+                      <span className="font-medium text-foreground">{record.checkOut || "—"}</span>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block">Hours</span>
+                      <span className="font-medium text-foreground">
+                        {record.totalHours != null ? `${record.totalHours.toFixed(2)}h` : "—"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>

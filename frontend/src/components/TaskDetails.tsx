@@ -60,6 +60,7 @@ import {
   getActivityLogsApi,
   type ActivityLogEntry,
 } from "./service/activityService";
+import { toast } from "sonner";
 
 interface TaskDetailsProps {
   task?: Task;
@@ -68,6 +69,7 @@ interface TaskDetailsProps {
   employees?: Array<{ id: string; name?: string; email?: string }>;
   currentUser: UserType;
   onBack: () => void;
+  inDrawer?: boolean;
 }
 
 function extractResponseData<T = any>(res: any): T {
@@ -89,6 +91,7 @@ export function TaskDetails({
   employees = [],
   currentUser,
   onBack,
+  inDrawer = false,
 }: TaskDetailsProps) {
   const [task, setTask] = useState<Task | null>(propTask || null);
   const [loading, setLoading] = useState(!propTask);
@@ -395,12 +398,13 @@ export function TaskDetails({
 
     try {
       await updateTaskApi(task.id, { status: newStatus });
+      toast.success(`Status updated to ${newStatus}`);
       await fetchTask(true);
       await fetchTimings(task.id);
     } catch (err: any) {
       console.error("Failed to update task status:", err);
       setTask((prev) => (prev ? { ...prev, status: previousStatus } : null));
-      alert(err?.response?.data?.message || "Failed to update task status");
+      toast.error(err?.response?.data?.message || "Failed to update task status");
     } finally {
       setStatusUpdating(false);
     }
@@ -430,8 +434,9 @@ export function TaskDetails({
           : null
       );
       setNewSubtaskTitle("");
+      toast.success("Subtask added");
     } catch (err: any) {
-      alert(err?.response?.data?.message || "Failed to add subtask");
+      toast.error(err?.response?.data?.message || "Failed to add subtask");
     } finally {
       setSubtaskBusy(false);
     }
@@ -454,7 +459,7 @@ export function TaskDetails({
       await updateSubtaskApi(task.id, subtaskId, { is_completed: !current });
     } catch (err: any) {
       await fetchTask(true);
-      alert(err?.response?.data?.message || "Failed to update subtask");
+      toast.error(err?.response?.data?.message || "Failed to update subtask");
     }
   };
 
@@ -469,8 +474,9 @@ export function TaskDetails({
             }
           : null
       );
+      toast.success("Subtask removed");
     } catch (err: any) {
-      alert(err?.response?.data?.message || "Failed to delete subtask");
+      toast.error(err?.response?.data?.message || "Failed to delete subtask");
     }
   };
 
@@ -478,7 +484,7 @@ export function TaskDetails({
     e.preventDefault();
     const hours = parseFloat(manualHours);
     if (!Number.isFinite(hours) || hours <= 0) {
-      alert("Enter a positive number of hours");
+      toast.error("Enter a positive number of hours");
       return;
     }
     setLoggingTime(true);
@@ -489,9 +495,10 @@ export function TaskDetails({
       });
       setManualHours("");
       setManualNotes("");
+      toast.success(`Logged ${hours}h to task`);
       await Promise.all([fetchTask(true), fetchTimings(task.id)]);
     } catch (err: any) {
-      alert(err?.response?.data?.message || "Failed to log manual time");
+      toast.error(err?.response?.data?.message || "Failed to log manual time");
     } finally {
       setLoggingTime(false);
     }
@@ -503,9 +510,10 @@ export function TaskDetails({
     try {
       await addTaskDependencyApi(task.id, selectedDepTaskId);
       setSelectedDepTaskId("");
+      toast.success("Dependency added");
       await fetchTask(true);
     } catch (err: any) {
-      alert(err?.response?.data?.message || "Failed to add dependency");
+      toast.error(err?.response?.data?.message || "Failed to add dependency");
     } finally {
       setDepBusy(false);
     }
@@ -514,9 +522,10 @@ export function TaskDetails({
   const handleRemoveDependency = async (dependsOnTaskId: string) => {
     try {
       await removeTaskDependencyApi(task.id, dependsOnTaskId);
+      toast.success("Dependency removed");
       await fetchTask(true);
     } catch (err: any) {
-      alert(err?.response?.data?.message || "Failed to remove dependency");
+      toast.error(err?.response?.data?.message || "Failed to remove dependency");
     }
   };
 
@@ -525,94 +534,132 @@ export function TaskDetails({
     if (!keyOrUrl) return;
     try {
       await deleteTaskAttachmentApi(task.id, keyOrUrl);
+      toast.success("Attachment deleted");
       await fetchTask(true);
     } catch (err: any) {
-      alert(err?.response?.data?.message || "Failed to delete attachment");
+      toast.error(err?.response?.data?.message || "Failed to delete attachment");
     }
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6 min-w-0 max-w-full overflow-x-hidden">
       {/* Header */}
-      <div className="flex items-center gap-4">
-        <Button variant="ghost" size="icon" onClick={onBack}>
-          <ArrowLeft className="h-5 w-5" />
-        </Button>
-        <div className="flex-1">
-          <h1>{task.title}</h1>
-          <p className="text-gray-500">{task.project_obj?.name ?? task.project}</p>
+      <div data-tour="task-details-header" className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3">
+        <div className="flex items-start gap-2 flex-1 min-w-0">
+          {!inDrawer && (
+            <Button variant="ghost" size="icon" className="h-8 w-8 sm:h-9 sm:w-9 shrink-0 -ml-1.5 sm:ml-0 mt-0.5" onClick={onBack} aria-label="Back">
+              <ArrowLeft className="h-4 w-4 sm:h-5 sm:w-5" />
+            </Button>
+          )}
+          <div className="flex-1 min-w-0">
+            <h1 className={`${inDrawer ? "text-base sm:text-xl" : "text-base sm:text-2xl"} font-bold break-words leading-snug text-foreground`}>
+              {task.title}
+            </h1>
+            <p className="text-xs sm:text-sm text-muted-foreground truncate mt-0.5">
+              {task.project_obj?.name ?? task.project}
+            </p>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className={`flex flex-wrap items-center gap-1.5 sm:gap-2 ${inDrawer ? "" : "pl-8 sm:pl-0"} shrink-0`}>
           {task.recurrence_rule?.frequency && (
-            <Badge variant="outline" className="flex items-center gap-1">
+            <Badge variant="outline" className="flex items-center gap-1 text-[11px]">
               <Repeat className="h-3 w-3" />
               Every {task.recurrence_rule.interval || 1} {task.recurrence_rule.frequency}
             </Badge>
           )}
           <div className="capitalize">
-            <Badge variant={getStatusColor(task.status)}>{task.status}</Badge>
+            <Badge variant={getStatusColor(task.status)} className="text-[11px]">{task.status}</Badge>
           </div>
-          <Badge variant={getPriorityColor(task.priority)}>{task.priority}</Badge>
+          <Badge variant={getPriorityColor(task.priority)} className="text-[11px]">{task.priority}</Badge>
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      {/* Compact Key Info Strip (shown on mobile, and always inside Quick View drawer) */}
+      <div className={`grid grid-cols-2 gap-2.5 ${inDrawer ? "" : "lg:hidden"}`}>
+        <div className="rounded-xl border border-border bg-card p-3 min-w-0">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+            <Calendar className="h-3.5 w-3.5 shrink-0" />
+            <span>Due Date</span>
+          </div>
+          <p className="text-xs font-semibold text-foreground mt-1 truncate tabular-nums">
+            {task.dueDate
+              ? new Date(task.dueDate).toLocaleDateString(undefined, {
+                  month: "short",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })
+              : "No due date"}
+          </p>
+        </div>
+        <div className="rounded-xl border border-border bg-card p-3 min-w-0">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+            <Clock className="h-3.5 w-3.5 shrink-0" />
+            <span>Logged / Est.</span>
+          </div>
+          <p className="text-xs font-semibold text-foreground mt-1 truncate tabular-nums">
+            {(task.total_hours ?? 0).toFixed(1)}h / {estimatedHours}h
+          </p>
+        </div>
+      </div>
+
+      <div className={`grid gap-4 sm:gap-6 ${inDrawer ? "grid-cols-1" : "lg:grid-cols-3"}`}>
         {/* Main Content */}
-        <div className="space-y-6 lg:col-span-2">
+        <div className={`space-y-4 sm:space-y-6 min-w-0 ${inDrawer ? "" : "lg:col-span-2"}`}>
           {/* Description */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Description</CardTitle>
+          <Card className="border-border bg-card overflow-hidden">
+            <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-3">
+              <CardTitle className="text-sm sm:text-base font-semibold">Description</CardTitle>
             </CardHeader>
-            <CardContent>
-              <div className="text-gray-700">
+            <CardContent className="p-4 sm:p-6 pt-0">
+              <div className="text-xs sm:text-sm text-foreground/90 leading-relaxed break-words whitespace-pre-wrap">
                 <Linkify text={task.description || "—"} />
               </div>
             </CardContent>
           </Card>
 
           {/* Subtasks */}
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle>Subtasks</CardTitle>
-              <span className="text-sm text-gray-500">
+          <Card data-tour="task-details-subtasks" className="border-border bg-card overflow-hidden">
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 p-4 sm:p-6 pb-2 sm:pb-3">
+              <CardTitle className="text-sm sm:text-base font-semibold">Subtasks</CardTitle>
+              <span className="text-xs text-muted-foreground tabular-nums">
                 {completedSubtasks} of {totalSubtasks} completed
               </span>
             </CardHeader>
-            <CardContent className="space-y-4">
-              {totalSubtasks > 0 && <Progress value={progress} />}
+            <CardContent className="p-4 sm:p-6 pt-0 space-y-3.5">
+              {totalSubtasks > 0 && <Progress value={progress} className="h-2" />}
               <div className="space-y-2">
                 {(task.subtasks || []).map((subtask) => {
                   const done = Boolean(subtask.completed || subtask.is_completed);
                   return (
                     <div
                       key={subtask.id}
-                      className="flex items-center gap-3 rounded-lg border p-3"
+                      className="flex items-start gap-2.5 sm:gap-3 rounded-lg border border-border bg-muted/20 p-2.5 sm:p-3 min-w-0"
                     >
                       <button
                         type="button"
                         onClick={() => handleToggleSubtask(subtask.id, done)}
-                        className="focus:outline-none"
+                        className="focus:outline-none shrink-0 mt-0.5"
                         aria-label={`Toggle subtask ${subtask.title}`}
                       >
                         {done ? (
-                          <CheckCircle2 className="h-5 w-5 text-green-600" />
+                          <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 text-emerald-600 dark:text-emerald-400" />
                         ) : (
-                          <Circle className="h-5 w-5 text-gray-400 hover:text-gray-600" />
+                          <Circle className="h-4 w-4 sm:h-5 sm:w-5 text-muted-foreground hover:text-foreground" />
                         )}
                       </button>
                       <span
-                        className={
-                          done ? "flex-1 text-gray-500 line-through" : "flex-1"
-                        }
+                        className={`flex-1 min-w-0 text-xs sm:text-sm break-words leading-snug ${
+                          done ? "text-muted-foreground line-through" : "text-foreground"
+                        }`}
                       >
                         {subtask.title}
                       </span>
                       <button
                         type="button"
                         onClick={() => handleDeleteSubtask(subtask.id)}
-                        className="text-gray-400 hover:text-red-500"
+                        className="text-muted-foreground hover:text-destructive shrink-0 p-0.5"
                         aria-label={`Delete subtask ${subtask.title}`}
                       >
                         <Trash2 className="h-4 w-4" />
@@ -621,7 +668,7 @@ export function TaskDetails({
                   );
                 })}
                 {totalSubtasks === 0 && (
-                  <p className="text-sm text-gray-500">No subtasks yet.</p>
+                  <p className="text-xs sm:text-sm text-muted-foreground">No subtasks yet.</p>
                 )}
               </div>
 
@@ -630,10 +677,12 @@ export function TaskDetails({
                   placeholder="Add a subtask..."
                   value={newSubtaskTitle}
                   onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                  className="h-9 text-sm min-w-0"
                 />
                 <Button
                   type="submit"
                   size="sm"
+                  className="shrink-0 h-9"
                   disabled={subtaskBusy || !newSubtaskTitle.trim()}
                 >
                   <Plus className="mr-1 h-4 w-4" />
@@ -644,25 +693,27 @@ export function TaskDetails({
           </Card>
 
           {/* Dependencies */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Link2 className="h-4 w-4" />
-                Prerequisites / Dependencies
+          <Card className="border-border bg-card overflow-hidden">
+            <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-3">
+              <CardTitle className="flex items-center gap-2 text-sm sm:text-base font-semibold">
+                <Link2 className="h-4 w-4 shrink-0" />
+                <span>Prerequisites / Dependencies</span>
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="p-4 sm:p-6 pt-0 space-y-3">
               {task.dependencies && task.dependencies.length > 0 ? (
                 <div className="space-y-2">
                   {task.dependencies.map((dep) => (
                     <div
                       key={dep.id}
-                      className="flex items-center justify-between rounded-lg border p-2.5 text-sm"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 p-2.5 text-xs sm:text-sm min-w-0"
                     >
-                      <div className="flex items-center gap-2">
-                        <span>{dep.prerequisite?.title || dep.depends_on_task_id}</span>
+                      <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                        <span className="break-words font-medium text-foreground">
+                          {dep.prerequisite?.title || dep.depends_on_task_id}
+                        </span>
                         {dep.prerequisite?.status && (
-                          <Badge variant={getStatusColor(dep.prerequisite.status)}>
+                          <Badge variant={getStatusColor(dep.prerequisite.status)} className="text-[10px] shrink-0">
                             {dep.prerequisite.status}
                           </Badge>
                         )}
@@ -670,7 +721,8 @@ export function TaskDetails({
                       {canManageTask && (
                         <Button
                           variant="ghost"
-                          size="sm"
+                          size="icon"
+                          className="h-7 w-7 shrink-0"
                           onClick={() => handleRemoveDependency(dep.depends_on_task_id)}
                         >
                           <X className="h-4 w-4" />
@@ -680,16 +732,16 @@ export function TaskDetails({
                   ))}
                 </div>
               ) : (
-                <p className="text-sm text-gray-500">No prerequisites.</p>
+                <p className="text-xs sm:text-sm text-muted-foreground">No prerequisites.</p>
               )}
 
               {canManageTask && availableTasks.length > 0 && (
-                <div className="flex gap-2 pt-2">
+                <div className="flex flex-col sm:flex-row gap-2 pt-2">
                   <Select
                     value={selectedDepTaskId}
                     onValueChange={setSelectedDepTaskId}
                   >
-                    <SelectTrigger className="flex-1">
+                    <SelectTrigger className="w-full sm:flex-1 min-w-0 h-9 text-xs sm:text-sm">
                       <SelectValue placeholder="Select prerequisite task..." />
                     </SelectTrigger>
                     <SelectContent>
@@ -702,6 +754,7 @@ export function TaskDetails({
                   </Select>
                   <Button
                     size="sm"
+                    className="w-full sm:w-auto h-9"
                     onClick={handleAddDependency}
                     disabled={!selectedDepTaskId || depBusy}
                   >
@@ -713,47 +766,49 @@ export function TaskDetails({
           </Card>
 
           {/* Discussions (Chat Style) */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Discussions (supports @mentions)</CardTitle>
+          <Card className="border-border bg-card overflow-hidden">
+            <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-3">
+              <CardTitle className="text-sm sm:text-base font-semibold">
+                Discussions <span className="text-xs font-normal text-muted-foreground">(supports @mentions)</span>
+              </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2">
+            <CardContent className="p-4 sm:p-6 pt-0 space-y-4">
+              <div className="space-y-3.5 max-h-[360px] overflow-y-auto pr-1">
                 {discussions.length > 0 ? (
                   discussions.map((disc) => {
                     const isMe = disc.user_id === currentUser.id;
                     return (
                       <div
                         key={disc.id}
-                        className={`flex gap-3 ${isMe ? "flex-row-reverse" : ""}`}
+                        className={`flex gap-2.5 min-w-0 ${isMe ? "flex-row-reverse" : ""}`}
                       >
-                        <Avatar className="h-8 w-8 mt-1">
-                          <AvatarFallback>
+                        <Avatar className="h-7 w-7 sm:h-8 sm:w-8 mt-1 shrink-0">
+                          <AvatarFallback className="text-[11px]">
                             {(disc.user?.name || "U").slice(0, 2).toUpperCase()}
                           </AvatarFallback>
                         </Avatar>
                         <div
-                          className={`flex flex-col max-w-[80%] ${
+                          className={`flex flex-col max-w-[85%] sm:max-w-[80%] min-w-0 ${
                             isMe ? "items-end" : "items-start"
                           }`}
                         >
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className="text-xs font-medium text-gray-600">
+                          <div className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 mb-1 ${isMe ? "justify-end" : ""}`}>
+                            <span className="text-xs font-medium text-foreground">
                               {disc.user?.name || "Unknown"}
                             </span>
-                            <span className="text-[10px] text-gray-400">
+                            <span className="text-[10px] text-muted-foreground tabular-nums">
                               {new Date(disc.createdAt).toLocaleString()}
                             </span>
                           </div>
                           <div
-                            className={`p-3 rounded-lg text-sm ${
+                            className={`p-2.5 sm:p-3 rounded-xl text-xs sm:text-sm break-words max-w-full ${
                               isMe
-                                ? "bg-blue-600 text-white rounded-tr-none"
-                                : "bg-gray-100 text-gray-900 rounded-tl-none"
+                                ? "bg-primary text-primary-foreground rounded-tr-none"
+                                : "bg-muted text-foreground rounded-tl-none"
                             }`}
                           >
                             {disc.message && (
-                              <div className="whitespace-pre-wrap">
+                              <div className="whitespace-pre-wrap break-words leading-relaxed">
                                 <Linkify text={disc.message} />
                               </div>
                             )}
@@ -762,24 +817,24 @@ export function TaskDetails({
                               Array.isArray(disc.attachments) &&
                               disc.attachments.length > 0 && (
                                 <div
-                                  className={`mt-2 p-2 rounded bg-white/10 ${
+                                  className={`mt-2 p-2 rounded border ${
                                     isMe
-                                      ? "border-white/20"
-                                      : "border-gray-200 bg-white"
+                                      ? "bg-white/10 border-white/20"
+                                      : "border-border bg-card"
                                   }`}
                                 >
                                   {disc.attachments.map((att, idx) => (
-                                    <div key={idx} className="flex items-center gap-2">
+                                    <div key={idx} className="flex items-center gap-2 min-w-0">
                                       <Paperclip
-                                        className={`h-3 w-3 ${
-                                          isMe ? "text-white/70" : "text-gray-500"
+                                        className={`h-3 w-3 shrink-0 ${
+                                          isMe ? "text-white/75" : "text-muted-foreground"
                                         }`}
                                       />
                                       <button
                                         type="button"
                                         onClick={() => openAuthenticatedAttachment(att)}
-                                        className={`text-xs hover:underline text-left ${
-                                          isMe ? "text-white" : "text-blue-600"
+                                        className={`text-xs hover:underline text-left break-all ${
+                                          isMe ? "text-white" : "text-primary"
                                         }`}
                                       >
                                         {att.name}
@@ -794,7 +849,7 @@ export function TaskDetails({
                     );
                   })
                 ) : (
-                  <div className="text-center text-gray-500 py-4 text-sm">
+                  <div className="text-center text-muted-foreground py-4 text-xs sm:text-sm">
                     No discussions yet. Start the conversation!
                   </div>
                 )}
@@ -803,23 +858,23 @@ export function TaskDetails({
               <Separator />
 
               {/* New Message Input */}
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 <Textarea
                   placeholder="Type your message... Use @username or @email to mention teammates"
                   value={discussionMessage}
                   onChange={(e) => setDiscussionMessage(e.target.value)}
                   rows={2}
-                  className="min-h-[80px]"
+                  className="min-h-[76px] text-sm"
                 />
 
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 max-w-full">
                     <label
                       htmlFor="disc-file-upload"
-                      className="cursor-pointer flex items-center gap-1 text-xs text-gray-600 hover:text-blue-600 border rounded px-2 py-1"
+                      className="cursor-pointer flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary border border-border rounded-md px-2.5 py-1.5 max-w-[200px] truncate"
                     >
-                      <Paperclip className="h-3 w-3" />
-                      {discussionFile ? discussionFile.name : "Attach File"}
+                      <Paperclip className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{discussionFile ? discussionFile.name : "Attach File"}</span>
                     </label>
                     <input
                       id="disc-file-upload"
@@ -833,9 +888,10 @@ export function TaskDetails({
                       <button
                         type="button"
                         onClick={() => setDiscussionFile(null)}
-                        className="text-gray-500 hover:text-red-500"
+                        className="text-muted-foreground hover:text-destructive p-1"
+                        aria-label="Remove attachment"
                       >
-                        <X className="h-3 w-3" />
+                        <X className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>
@@ -858,7 +914,7 @@ export function TaskDetails({
                         setDiscussionFile(null);
                       } catch (err) {
                         console.error("Failed to send", err);
-                        alert("Failed to send message");
+                        toast.error("Failed to send message");
                       } finally {
                         setSendingDiscussion(false);
                       }
@@ -876,12 +932,12 @@ export function TaskDetails({
           </Card>
 
           {/* Attachments */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Attachments</CardTitle>
+          <Card className="border-border bg-card overflow-hidden">
+            <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-3">
+              <CardTitle className="text-sm sm:text-base font-semibold">Attachments</CardTitle>
             </CardHeader>
-            <CardContent>
-              <div className="space-y-4">
+            <CardContent className="p-4 sm:p-6 pt-0">
+              <div className="space-y-3.5">
                 {task.attachments &&
                   Array.isArray(task.attachments) &&
                   task.attachments.length > 0 && (
@@ -889,21 +945,21 @@ export function TaskDetails({
                       {task.attachments.map((attachment: any, idx: number) => (
                         <div
                           key={idx}
-                          className="flex items-center justify-between rounded-lg border p-3"
+                          className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 p-2.5 sm:p-3 min-w-0"
                         >
-                          <div className="flex items-center gap-3">
-                            <Paperclip className="h-4 w-4 text-gray-500" />
-                            <div>
+                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                            <Paperclip className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
+                            <div className="min-w-0 flex-1">
                               <button
                                 type="button"
                                 onClick={() =>
                                   openAuthenticatedAttachment(attachment)
                                 }
-                                className="text-sm font-medium hover:underline text-blue-600 text-left"
+                                className="text-xs sm:text-sm font-medium hover:underline text-primary text-left break-all"
                               >
                                 {attachment.name}
                               </button>
-                              <p className="text-xs text-gray-500">
+                              <p className="text-[11px] text-muted-foreground mt-0.5">
                                 Uploaded by {attachment.uploaded_by_name || "User"}{" "}
                                 {attachment.uploadedAt
                                   ? `on ${new Date(
@@ -916,11 +972,12 @@ export function TaskDetails({
                           {canManageTask && (
                             <Button
                               variant="ghost"
-                              size="sm"
+                              size="icon"
+                              className="h-8 w-8 shrink-0"
                               onClick={() => handleDeleteAttachment(attachment)}
                               title="Delete attachment"
                             >
-                              <Trash2 className="h-4 w-4 text-red-500" />
+                              <Trash2 className="h-4 w-4 text-destructive" />
                             </Button>
                           )}
                         </div>
@@ -929,10 +986,10 @@ export function TaskDetails({
                   )}
 
                 {canManageTask && (
-                  <div className="flex items-center gap-2">
+                  <div className="min-w-0">
                     <input
                       type="file"
-                      className="text-sm"
+                      className="block w-full max-w-full text-xs sm:text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary hover:file:bg-primary/15 cursor-pointer"
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
                         if (!file) return;
@@ -941,10 +998,11 @@ export function TaskDetails({
                           const formData = new FormData();
                           formData.append("document", file);
                           await updateTaskApi(task.id, formData);
+                          toast.success("Attachment uploaded");
                           fetchTask(true);
                         } catch (err) {
                           console.error("Upload failed", err);
-                          alert("Failed to upload attachment");
+                          toast.error("Failed to upload attachment");
                         }
                       }}
                     />
@@ -956,37 +1014,37 @@ export function TaskDetails({
         </div>
 
         {/* Sidebar */}
-        <div className="space-y-6">
+        <div className="space-y-4 sm:space-y-6 min-w-0">
           {/* Time Tracking / Totals */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Time Tracking</CardTitle>
+          <Card data-tour="task-details-time" className="border-border bg-card overflow-hidden">
+            <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-3">
+              <CardTitle className="text-sm sm:text-base font-semibold">Time Tracking</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-gray-600">Total Hours</span>
-                <span className="text-sm">{(task.total_hours ?? 0).toFixed(2)}h</span>
+            <CardContent className="p-4 sm:p-6 pt-0 space-y-3.5">
+              <div className="flex items-center justify-between text-xs sm:text-sm">
+                <span className="text-muted-foreground">Total Hours</span>
+                <span className="font-semibold tabular-nums text-foreground">{(task.total_hours ?? 0).toFixed(2)}h</span>
               </div>
 
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-gray-600">Time (HH:mm:ss)</span>
-                <span className="text-sm">{task.timetaken ?? "00:00:00"}</span>
+              <div className="flex items-center justify-between text-xs sm:text-sm">
+                <span className="text-muted-foreground">Time (HH:mm:ss)</span>
+                <span className="font-medium tabular-nums text-foreground">{task.timetaken ?? "00:00:00"}</span>
               </div>
 
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-gray-600">Estimated</span>
-                <span className="text-sm">{estimatedHours}h</span>
+              <div className="flex items-center justify-between text-xs sm:text-sm">
+                <span className="text-muted-foreground">Estimated</span>
+                <span className="font-medium tabular-nums text-foreground">{estimatedHours}h</span>
               </div>
 
-              <Progress value={Math.min(100, Math.round(timeProgress))} />
+              <Progress value={Math.min(100, Math.round(timeProgress))} className="h-2" />
 
               {/* Status Action Buttons */}
               {currentUser.role === "employee" && (
-                <div className="mt-4">
+                <div className="pt-1">
                   {task.status === "Not Started" && (
                     <Button
                       size="sm"
-                      className="w-full bg-green-600 hover:bg-green-700 text-white"
+                      className="w-full bg-emerald-600 hover:bg-emerald-700 text-white"
                       onClick={() => handleStatusChange("In Progress")}
                       disabled={statusUpdating}
                     >
@@ -1007,8 +1065,7 @@ export function TaskDetails({
                       </Button>
                       <Button
                         size="sm"
-                        variant="outline"
-                        className="flex-1 bg-black hover:bg-black text-white"
+                        className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white"
                         onClick={() => handleStatusChange("Completed")}
                         disabled={statusUpdating}
                       >
@@ -1020,7 +1077,7 @@ export function TaskDetails({
                   {task.status === "On Hold" && (
                     <Button
                       size="sm"
-                      className="w-full bg-blue-600 hover:bg-blue-700 text-white"
+                      className="w-full"
                       onClick={() => handleStatusChange("In Progress")}
                       disabled={statusUpdating}
                     >
@@ -1066,12 +1123,12 @@ export function TaskDetails({
               )}
 
               {canManageTask && (
-                <div className="mt-2">
+                <div className="pt-1">
                   <Select
                     value={task.status}
                     onValueChange={(v) => handleStatusChange(v as TaskStatus)}
                   >
-                    <SelectTrigger className="h-9 text-sm">
+                    <SelectTrigger className="h-9 text-xs sm:text-sm w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -1089,7 +1146,7 @@ export function TaskDetails({
 
               {/* Manual Time Entry */}
               <form onSubmit={handleLogManualTime} className="space-y-2">
-                <p className="text-xs font-medium text-gray-600">
+                <p className="text-xs font-medium text-muted-foreground">
                   Log Manual Time
                 </p>
                 <div className="flex gap-2">
@@ -1100,11 +1157,12 @@ export function TaskDetails({
                     placeholder="Hours (e.g. 1.5)"
                     value={manualHours}
                     onChange={(e) => setManualHours(e.target.value)}
-                    className="h-8 text-sm"
+                    className="h-9 text-sm min-w-0"
                   />
                   <Button
                     type="submit"
                     size="sm"
+                    className="h-9 shrink-0 px-4"
                     disabled={loggingTime || !manualHours}
                   >
                     {loggingTime ? "..." : "Log"}
@@ -1119,25 +1177,25 @@ export function TaskDetails({
               </form>
 
               {timings.length > 0 && (
-                <div className="space-y-1.5 pt-2">
-                  <p className="text-xs font-medium text-gray-600">
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-xs font-medium text-muted-foreground">
                     Recent Time Logs
                   </p>
-                  <div className="max-h-36 overflow-y-auto space-y-1">
+                  <div className="max-h-36 overflow-y-auto space-y-1.5">
                     {timings.slice(0, 8).map((t) => (
                       <div
                         key={t.id}
-                        className="flex items-center justify-between text-xs border-b pb-1"
+                        className="flex items-center justify-between gap-2 text-xs border-b border-border/60 pb-1.5 last:border-0"
                       >
-                        <div className="truncate pr-2">
-                          <span className="font-medium">
+                        <div className="truncate min-w-0">
+                          <span className="font-medium text-foreground">
                             {t.employee?.name || "Assignee"}
                           </span>
-                          <span className="text-gray-400 ml-1">
+                          <span className="text-muted-foreground ml-1">
                             ({t.source || "auto"})
                           </span>
                         </div>
-                        <span className="shrink-0">
+                        <span className="shrink-0 tabular-nums font-medium text-foreground">
                           {t.duration_hours != null
                             ? `${Number(t.duration_hours).toFixed(2)}h`
                             : "Running"}
@@ -1151,17 +1209,17 @@ export function TaskDetails({
           </Card>
 
           {/* Details */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Details</CardTitle>
+          <Card className="border-border bg-card overflow-hidden">
+            <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-3">
+              <CardTitle className="text-sm sm:text-base font-semibold">Details</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="p-4 sm:p-6 pt-0 space-y-3.5">
               <div className="space-y-1">
-                <div className="flex items-center gap-2 text-sm text-gray-600">
-                  <Calendar className="h-4 w-4" />
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Calendar className="h-3.5 w-3.5 shrink-0" />
                   <span>Due Date</span>
                 </div>
-                <p className="text-sm">
+                <p className="text-xs sm:text-sm font-medium text-foreground tabular-nums">
                   {task.dueDate
                     ? new Date(task.dueDate).toLocaleString([], {
                         year: "numeric",
@@ -1176,57 +1234,57 @@ export function TaskDetails({
 
               <Separator />
 
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-sm text-gray-600">
-                  <User className="h-4 w-4" />
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <User className="h-3.5 w-3.5 shrink-0" />
                   <span>Assigned To</span>
                 </div>
                 <div className="space-y-2">
                   {assignedUsers.length > 0 ? (
                     assignedUsers.map((u, idx) => (
-                      <div key={idx} className="flex items-center gap-2">
-                        <Avatar className="h-6 w-6">
-                          <AvatarFallback>
+                      <div key={idx} className="flex items-center gap-2 min-w-0">
+                        <Avatar className="h-6 w-6 shrink-0">
+                          <AvatarFallback className="text-[10px]">
                             {(u.name || "U").substring(0, 2).toUpperCase()}
                           </AvatarFallback>
                         </Avatar>
-                        <span className="text-sm">{u.name}</span>
+                        <span className="text-xs sm:text-sm text-foreground truncate">{u.name}</span>
                       </div>
                     ))
                   ) : (
-                    <span className="text-sm text-gray-500">Unassigned</span>
+                    <span className="text-xs sm:text-sm text-muted-foreground">Unassigned</span>
                   )}
                 </div>
               </div>
 
               <Separator />
 
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-sm text-gray-600">
-                  <User className="h-4 w-4" />
-                  <span>Created By</span>
+              <div className="grid grid-cols-2 lg:grid-cols-1 gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <User className="h-3.5 w-3.5 shrink-0" />
+                    <span>Created By</span>
+                  </div>
+                  <p className="text-xs sm:text-sm font-medium text-foreground truncate">{createdByName}</p>
                 </div>
-                <p className="text-sm">{createdByName}</p>
+
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                    <span>Department</span>
+                  </div>
+                  <p className="text-xs sm:text-sm font-medium text-foreground truncate">{task.department ?? "—"}</p>
+                </div>
               </div>
 
               <Separator />
 
               <div className="space-y-1">
-                <div className="flex items-center gap-2 text-sm text-gray-600">
-                  <FileText className="h-4 w-4" />
-                  <span>Department</span>
-                </div>
-                <p className="text-sm">{task.department ?? "—"}</p>
-              </div>
-
-              <Separator />
-
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-sm text-gray-600">
-                  <Clock className="h-4 w-4" />
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Clock className="h-3.5 w-3.5 shrink-0" />
                   <span>Created</span>
                 </div>
-                <p className="text-sm">
+                <p className="text-xs sm:text-sm font-medium text-foreground tabular-nums">
                   {new Date(task.createdAt).toLocaleDateString()}
                 </p>
               </div>
@@ -1235,14 +1293,14 @@ export function TaskDetails({
 
           {/* Tags */}
           {task.tags && task.tags.length > 0 && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Tags</CardTitle>
+            <Card className="border-border bg-card overflow-hidden">
+              <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-3">
+                <CardTitle className="text-sm sm:text-base font-semibold">Tags</CardTitle>
               </CardHeader>
-              <CardContent>
-                <div className="flex flex-wrap gap-2">
+              <CardContent className="p-4 sm:p-6 pt-0">
+                <div className="flex flex-wrap gap-1.5">
                   {task.tags.map((tag: string, index: number) => (
-                    <Badge key={index} variant="outline">
+                    <Badge key={index} variant="secondary" className="text-xs">
                       {tag}
                     </Badge>
                   ))}
@@ -1252,26 +1310,26 @@ export function TaskDetails({
           )}
 
           {/* Activity Timeline (Phase 8.1) */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <History className="h-4 w-4" />
-                Activity Timeline
+          <Card className="border-border bg-card overflow-hidden">
+            <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-3">
+              <CardTitle className="flex items-center gap-2 text-sm sm:text-base font-semibold">
+                <History className="h-4 w-4 shrink-0" />
+                <span>Activity Timeline</span>
               </CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="p-4 sm:p-6 pt-0">
               {activityLogs.length > 0 ? (
                 <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
                   {activityLogs.map((entry) => (
-                    <div key={entry.id} className="border-l-2 border-blue-200 pl-3 text-xs">
-                      <p className="font-medium text-gray-800">
+                    <div key={entry.id} className="border-l-2 border-primary/35 pl-3 text-xs min-w-0">
+                      <p className="font-medium text-foreground break-words">
                         {entry.actor_name || "System"}{" "}
-                        <span className="font-normal text-gray-500">
+                        <span className="font-normal text-muted-foreground">
                           {entry.action.replace(/_/g, " ")}
                         </span>
                       </p>
                       {entry.changes_json && (
-                        <p className="text-gray-500 truncate">
+                        <p className="text-muted-foreground break-words line-clamp-2 mt-0.5">
                           {Object.entries(entry.changes_json)
                             .map(([k, v]) => {
                               const obj = v as { before?: unknown; after?: unknown } | null;
@@ -1285,14 +1343,14 @@ export function TaskDetails({
                             .join(" • ")}
                         </p>
                       )}
-                      <p className="text-[10px] text-gray-400">
+                      <p className="text-[10px] text-muted-foreground mt-0.5 tabular-nums">
                         {new Date(entry.createdAt).toLocaleString()}
                       </p>
                     </div>
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-gray-500">No recorded activity yet.</p>
+                <p className="text-xs text-muted-foreground">No recorded activity yet.</p>
               )}
             </CardContent>
           </Card>

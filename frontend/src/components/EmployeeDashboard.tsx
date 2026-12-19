@@ -39,6 +39,10 @@ import {
   type CheckTime,
 } from '../components/service/attendanceService';
 import { getEmployeeDashboardApi } from '../components/service/dashboardService';
+import { useNotification } from '../context/NotificationContext';
+import { Progress } from './ui/progress';
+import { ConfirmDialog } from './common/ConfirmDialog';
+import { toast } from 'sonner';
 
 interface EmployeeDashboardProps {
   currentUser: User;
@@ -59,11 +63,11 @@ export function EmployeeDashboard({
   const [checkOutTime, setCheckOutTime] = useState<Date | null>(null);
   const [totalHours, setTotalHours] = useState<number>(0);
   const [isOnBreak, setIsOnBreak] = useState(false);
-  const [breakStartTime, setBreakStartTime] = useState<Date | null>(null);
+  const [, setBreakStartTime] = useState<Date | null>(null);
   const [showCheckoutReminder, setShowCheckoutReminder] = useState(false);
   const [loadingToday, setLoadingToday] = useState(false);
   const [dashboardStats, setDashboardStats] = useState<any>(null);
-  const [loadingStats, setLoadingStats] = useState(true);
+  const [, setLoadingStats] = useState(true);
 
   // --- New state for pending task notes modal ---
   const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
@@ -73,6 +77,8 @@ export function EmployeeDashboard({
   const [taskUpdateError, setTaskUpdateError] = useState<string | null>(null);
   const [taskUpdateSuccess, setTaskUpdateSuccess] = useState<string | null>(null);
   const [signOutRetrying, setSignOutRetrying] = useState(false); // ensure single retry
+  const [checkoutConfirmOpen, setCheckoutConfirmOpen] = useState(false);
+  const { notifications: liveNotifications, unreadCount, markAsRead } = useNotification();
 
   // ---------- Helpers ----------
 
@@ -389,9 +395,10 @@ export function EmployeeDashboard({
         setIsOnBreak(false);
         setBreakStartTime(null);
       }
+      toast.success('Checked in for today');
     } catch (err: any) {
       console.error('Check-in failed', err);
-      alert(err?.message || 'Failed to check in');
+      toast.error(err?.response?.data?.message || err?.message || 'Failed to check in');
     }
   };
 
@@ -438,7 +445,7 @@ export function EmployeeDashboard({
       if (id && allowShowModal && !signOutRetrying) {
         setPendingTaskId(id);
         // try to prefill existing notes from tasks prop if present
-        const localTask = tasks?.find((t: any) => String(t.id) === String(id));
+        const localTask = tasks?.find((t: any) => String(t.id) === String(id)) as any;
         setTaskNotesInput(localTask?.notes ?? '');
         setTaskUpdateError(null);
         setTaskUpdateSuccess(null);
@@ -446,15 +453,19 @@ export function EmployeeDashboard({
         return;
       }
 
-      // fallback alert using possible server message
+      // fallback toast using possible server message
       const serverMsg =
         err?.response?.data?.message || err?.response?.data?.msg || err?.data?.message || err?.message;
-      alert(serverMsg || 'Your Task due today is not completed');
+      toast.error(serverMsg || 'Your Task due today is not completed');
     }
   };
 
-  const handleCheckOut = async () => {
-    // call central function allowing modal
+  const handleCheckOut = () => {
+    setCheckoutConfirmOpen(true);
+  };
+
+  const confirmCheckOut = async () => {
+    setCheckoutConfirmOpen(false);
     await doSignOut(true);
   };
 
@@ -497,9 +508,10 @@ export function EmployeeDashboard({
         setIsCheckedIn(false);
         setShowCheckoutReminder(false);
       }
+      toast.info('Break started');
     } catch (err: any) {
       console.error('Start break failed', err);
-      alert(err?.message || 'Failed to start break');
+      toast.error(err?.response?.data?.message || err?.message || 'Failed to start break');
     }
   };
 
@@ -543,9 +555,10 @@ export function EmployeeDashboard({
         setIsCheckedIn(true);
         setTotalHours(0);
       }
+      toast.success('Break ended — welcome back!');
     } catch (err: any) {
       console.error('End break failed', err);
-      alert(err?.message || 'Failed to end break');
+      toast.error(err?.response?.data?.message || err?.message || 'Failed to end break');
     }
   };
 
@@ -614,7 +627,9 @@ export function EmployeeDashboard({
   // Ensure overdueTasks has a .length property for JSX compatibility
   const overdueTasksCount = dashboardStats
     ? (dashboardStats.tasks?.overdue || 0)
-    : myTasks.filter((t) => new Date(t.dueDate) < new Date() && t.status !== 'Completed').length;
+    : myTasks.filter(
+        (t) => Boolean(t.dueDate) && new Date(t.dueDate!).getTime() < Date.now() && t.status !== 'Completed'
+      ).length;
 
   const overdueTasks = { length: overdueTasksCount };
 
@@ -638,80 +653,103 @@ export function EmployeeDashboard({
       { day: 'Sun', tasks: 0, hours: 0 },
     ];
 
-  // Recent activities & notifications (unchanged)
   // Recent tasks from API
-  const recentActivities = dashboardStats?.recentTasks?.map((task: any) => ({
-    id: task.id,
-    action: `Worked on "${task.title}"`,
-    time: new Date(task.updatedAt).toLocaleDateString(),
-    icon: task.status === 'Completed' ? CheckCircle2 : PlayCircle,
-    color: task.status === 'Completed' ? 'text-green-600' : 'text-blue-600'
-  })) || [];
-
-  const notifications = [
-    { id: 1, message: 'New task assigned: Mobile App Design', type: 'info', time: '5 mins ago' },
-    { id: 2, message: 'Team meeting at 3:00 PM', type: 'warning', time: '30 mins ago' },
-    { id: 3, message: 'Your leave request was approved', type: 'success', time: '1 hour ago' },
-  ];
+  const recentActivities: Array<{
+    id: string;
+    action: string;
+    time: string;
+    icon: typeof CheckCircle2;
+    color: string;
+  }> =
+    dashboardStats?.recentTasks?.map((task: any) => ({
+      id: task.id,
+      action: `Worked on "${task.title}"`,
+      time: new Date(task.updatedAt).toLocaleDateString(),
+      icon: task.status === 'Completed' ? CheckCircle2 : PlayCircle,
+      color: task.status === 'Completed' ? 'text-green-600' : 'text-blue-600',
+    })) || [];
 
   // ---------- Render ----------
   return (
-    <div className="space-y-6 p-1 lg:p-3 bg-gray-50 min-h-screen">
+    <div className="space-y-6">
       {/* Welcome Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-gray-900">Welcome back, {currentUser.username}!</h1>
-          <p className="text-gray-400 mt-1">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            Welcome back, {currentUser.username}!
+          </h1>
+          <p className="text-sm text-muted-foreground mt-0.5">
             {currentTime.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
           </p>
         </div>
-        <div className="text-right">
-          <div className="text-lg lg:text-3xl text-gray-900">{formatTime(currentTime)}</div>
-          <p className="text-gray-400 text-sm mt-1">Current Time</p>
+        <div className="sm:text-right">
+          <div className="text-2xl lg:text-3xl font-bold tabular-nums text-foreground">
+            {formatTime(currentTime)}
+          </div>
+          <p className="text-muted-foreground text-xs mt-0.5">Current Time</p>
         </div>
       </div>
 
       {/* Checkout Reminder Alert */}
       {showCheckoutReminder && (
-        <Alert className="bg-[#122B57] border-[#00B4D8] border-2 animate-pulse">
-          <AlertTriangle className="h-4 w-4 text-gray-900" />
-          <AlertDescription className="text-gray-900">
+        <Alert className="bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 border">
+          <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+          <AlertDescription className="text-amber-950 dark:text-amber-100 font-medium">
             You've been working for over 9 hours. Don't forget to check out!
           </AlertDescription>
         </Alert>
       )}
 
       {/* Attendance Section */}
-      <Card className="bg-white border border-gray-200 shadow-sm rounded-xl shadow-[#00B4D8]/10 transition-all duration-300 hover:shadow-[#00B4D8]/20">
-        <CardHeader className="border-b border-gray-200">
+      <Card data-tour="attendance-bar" className="bg-card border-border shadow-sm">
+        <CardHeader className="border-b border-border">
           <div className="flex items-center justify-between">
-            <CardTitle className="text-gray-900 flex items-center gap-2">
-              <Clock className="h-5 w-5 text-gray-700" />
+            <CardTitle className="text-foreground flex items-center gap-2">
+              <Clock className="h-5 w-5 text-primary" />
               Today's Attendance
             </CardTitle>
             <div className="flex items-center gap-2">
-              <div className={`h-3 w-3 rounded-full ${isCheckedIn && !checkOutTime ? 'bg-gray-900 animate-pulse' : 'bg-red-500'}`}></div>
-              <span className="text-sm text-gray-600">
-                {isOnBreak ? 'On Break' : (isCheckedIn && !checkOutTime ? 'Active' : 'Checked Out')}
+              <div
+                className={`h-2.5 w-2.5 rounded-full ${
+                  isOnBreak
+                    ? 'bg-amber-500'
+                    : isCheckedIn && !checkOutTime
+                    ? 'bg-emerald-500 animate-pulse'
+                    : 'bg-muted-foreground/40'
+                }`}
+              />
+              <span className="text-sm font-medium text-muted-foreground">
+                {isOnBreak ? 'On Break' : isCheckedIn && !checkOutTime ? 'Active' : 'Checked Out'}
               </span>
             </div>
           </div>
+          {checkInTime && (
+            <div className="mt-3 space-y-1">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>Daily Shift Progress (8h goal)</span>
+                <span className="font-semibold tabular-nums text-foreground">
+                  {Math.min(100, Math.round((totalHours / 8) * 100))}%
+                </span>
+              </div>
+              <Progress value={Math.min(100, (totalHours / 8) * 100)} className="h-2" />
+            </div>
+          )}
         </CardHeader>
 
-        <CardContent className="pt-6">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+        <CardContent className="pt-5 sm:pt-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-5">
             {/* Check In */}
-            <div className="bg-gray-50 p-4 rounded-lg border border-gray-200">
+            <div className="bg-muted/40 p-4 rounded-xl border border-border">
               <div className="flex items-center justify-between mb-3">
-                <span className="text-gray-400 text-sm">In Time</span>
-                <LogIn className="h-4 w-4 text-[#10b981]" />
+                <span className="text-muted-foreground text-xs font-medium uppercase tracking-wide">In Time</span>
+                <LogIn className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               </div>
               {checkInTime ? (
-                <div className="text-2xl text-gray-900">{formatTime(checkInTime)}</div>
+                <div className="text-2xl font-bold tabular-nums text-foreground">{formatTime(checkInTime)}</div>
               ) : (
                 <Button
                   onClick={handleCheckIn}
-                  className="w-full bg-[#10b981] hover:bg-[#10b981]/90 text-white transition-all duration-300 hover:scale-105 shadow-lg shadow-[#10b981]/30"
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white"
                   disabled={isCheckedIn || loadingToday}
                 >
                   <LogIn className="mr-2 h-4 w-4" />
@@ -721,17 +759,18 @@ export function EmployeeDashboard({
             </div>
 
             {/* Check Out */}
-            <div className="bg-gray-50 p-4 rounded-lg border border-gray-200">
+            <div className="bg-muted/40 p-4 rounded-xl border border-border">
               <div className="flex items-center justify-between mb-3">
-                <span className="text-gray-400 text-sm">Out Time</span>
-                <LogOut className="h-4 w-4 text-[#ef4444]" />
+                <span className="text-muted-foreground text-xs font-medium uppercase tracking-wide">Out Time</span>
+                <LogOut className="h-4 w-4 text-rose-600 dark:text-rose-400" />
               </div>
               {checkOutTime ? (
-                <div className="text-2xl text-gray-900">{formatTime(checkOutTime)}</div>
+                <div className="text-2xl font-bold tabular-nums text-foreground">{formatTime(checkOutTime)}</div>
               ) : (
                 <Button
                   onClick={handleCheckOut}
-                  className="w-full bg-[#ef4444] hover:bg-[#ef4444]/90 text-white transition-all duration-300 hover:scale-105 shadow-lg shadow-[#ef4444]/30"
+                  variant="destructive"
+                  className="w-full"
                   disabled={!isCheckedIn || !!checkOutTime || loadingToday}
                 >
                   <LogOut className="mr-2 h-4 w-4" />
@@ -741,30 +780,30 @@ export function EmployeeDashboard({
             </div>
 
             {/* Total Hours */}
-            <div className="bg-gray-50 p-4 rounded-lg border border-gray-200">
+            <div className="bg-muted/40 p-4 rounded-xl border border-border">
               <div className="flex items-center justify-between mb-3">
-                <span className="text-gray-400 text-sm">Total Hours</span>
-                <Clock className="h-4 w-4 text-gray-900" />
+                <span className="text-muted-foreground text-xs font-medium uppercase tracking-wide">Total Hours</span>
+                <Clock className="h-4 w-4 text-primary" />
               </div>
-              <div className="text-2xl text-gray-900">{totalHours.toFixed(1)}h</div>
-              <div className="text-xs text-gray-500 mt-1">
-                {totalHours >= 8 ? 'Full day completed' : `${(8 - totalHours).toFixed(1)}h remaining`}
+              <div className="text-2xl font-bold tabular-nums text-foreground">{totalHours.toFixed(1)}h</div>
+              <div className="text-xs text-muted-foreground mt-1">
+                {totalHours >= 8 ? 'Full day completed' : `${Math.max(0, 8 - totalHours).toFixed(1)}h remaining`}
               </div>
             </div>
 
             {/* Status / Break */}
-            <div className="bg-gray-50 p-4 rounded-lg border border-gray-200">
+            <div className="bg-muted/40 p-4 rounded-xl border border-border">
               <div className="flex items-center justify-between mb-3">
-                <span className="text-gray-400 text-sm">Break</span>
-                <Coffee className="h-4 w-4 text-[#f59e0b]" />
+                <span className="text-muted-foreground text-xs font-medium uppercase tracking-wide">Break</span>
+                <Coffee className="h-4 w-4 text-amber-600 dark:text-amber-400" />
               </div>
               {isOnBreak ? (
                 <div>
-                  <div className="text-sm text-[#f59e0b] mb-2">On Break</div>
+                  <div className="text-xs font-medium text-amber-600 dark:text-amber-400 mb-2">Currently on break</div>
                   <Button
                     onClick={handleBreakEnd}
                     size="sm"
-                    className="w-full bg-[#00B4D8] hover:bg-[#00B4D8]/90 text-gray-900"
+                    className="w-full"
                   >
                     End Break
                   </Button>
@@ -773,7 +812,8 @@ export function EmployeeDashboard({
                 <Button
                   onClick={handleBreakStart}
                   size="sm"
-                  className="w-full bg-[#f59e0b] hover:bg-[#f59e0b]/90 text-gray-900"
+                  variant="outline"
+                  className="w-full border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10"
                   disabled={!isCheckedIn || !!checkOutTime}
                 >
                   <Coffee className="mr-2 h-4 w-4" />
@@ -787,7 +827,8 @@ export function EmployeeDashboard({
           <div className="flex justify-end">
             <Button
               variant="ghost"
-              className="text-gray-900 hover:text-gray-900/80 hover:bg-[#00B4D8]/10"
+              size="sm"
+              className="text-muted-foreground hover:text-foreground"
               onClick={() => onNavigate('attendance')}
             >
               <Calendar className="mr-2 h-4 w-4" />
@@ -797,37 +838,34 @@ export function EmployeeDashboard({
         </CardContent>
       </Card>
 
-      {/* The rest of your dashboard widgets (unchanged) */}
-      {/* ... (everything below remains exactly as you provided) ... */}
-
       {/* Dashboard Widgets - 2x2 Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Recent Activities */}
-        <Card className="bg-white border border-gray-200 shadow-sm rounded-xl overflow-hidden">
-          <CardHeader className="border-b border-gray-200 bg-white">
-            <CardTitle className="text-gray-900 flex items-center gap-2">
-              <Activity className="h-5 w-5 text-gray-700" />
+        <Card className="bg-card border-border shadow-sm overflow-hidden">
+          <CardHeader className="border-b border-border">
+            <CardTitle className="text-foreground flex items-center gap-2">
+              <Activity className="h-5 w-5 text-primary" />
               Recent Activities
             </CardTitle>
           </CardHeader>
 
           <CardContent className="pt-6">
-            <div className="space-y-4">
+            <div className="space-y-3">
               {recentActivities.map((activity) => {
                 const Icon = activity.icon;
                 return (
                   <div
                     key={activity.id}
-                    className="flex items-start gap-4 p-3 bg-gray-50 rounded-lg border border-gray-200 transition-all hover:bg-gray-100"
+                    className="flex items-start gap-3.5 p-3 bg-muted/40 rounded-lg border border-border transition-colors hover:bg-muted/70"
                   >
-                    <div className="h-10 w-10 rounded-full bg-gray-200 flex items-center justify-center flex-shrink-0">
-                      <Icon className="h-5 w-5 text-gray-700" />
+                    <div className="h-9 w-9 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                      <Icon className="h-4 w-4" />
                     </div>
-                    <div className="flex-1">
-                      <p className="text-gray-900 text-sm">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-foreground text-sm font-medium">
                         {activity.action}
                       </p>
-                      <p className="text-gray-500 text-xs mt-1">
+                      <p className="text-muted-foreground text-xs mt-0.5">
                         {activity.time}
                       </p>
                     </div>
@@ -839,113 +877,118 @@ export function EmployeeDashboard({
         </Card>
 
         {/* Performance Chart */}
-        <Card className="bg-white border border-gray-200 shadow-sm rounded-xl transition-all duration-300 hover:shadow-md hover:border-gray-300 overflow-hidden">
-          <CardHeader className="border-b border-gray-200 bg-white">
-            <CardTitle className="text-gray-900 flex items-center gap-2">
-              <BarChart3 className="h-5 w-5 text-gray-900 group-hover:scale-110 transition-transform" />
+        <Card className="bg-card border-border shadow-sm overflow-hidden">
+          <CardHeader className="border-b border-border">
+            <CardTitle className="text-foreground flex items-center gap-2">
+              <BarChart3 className="h-5 w-5 text-primary" />
               Weekly Performance
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-6">
             <ResponsiveContainer width="100%" height={280}>
               <LineChart data={weeklyPerformance}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#111827" opacity={0.1} />
-                <XAxis dataKey="day" stroke="#fff" tick={{ fill: '#9ca3af' }} />
-                <YAxis stroke="#fff" tick={{ fill: '#9ca3af' }} />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                <XAxis dataKey="day" stroke="var(--muted-foreground)" tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }} />
+                <YAxis stroke="var(--muted-foreground)" tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }} />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: '#ffffff',
-                    border: '1px solid #e5e7eb',
-                    color: '#111827'
+                    backgroundColor: 'var(--popover)',
+                    border: '1px solid var(--border)',
+                    borderRadius: '0.5rem',
+                    color: 'var(--popover-foreground)',
                   }}
                 />
                 <Line
                   type="monotone"
                   dataKey="tasks"
-                  stroke="#6b7280"
-                  strokeWidth={3}
-                  dot={{ fill: '#00B4D8', r: 5 }}
-                  activeDot={{ r: 7, fill: '#10b981' }}
+                  name="Tasks Completed"
+                  stroke="#4f46e5"
+                  strokeWidth={2.5}
+                  dot={{ fill: '#4f46e5', r: 4 }}
+                  activeDot={{ r: 6, fill: '#4f46e5' }}
                 />
                 <Line
                   type="monotone"
                   dataKey="hours"
+                  name="Hours Worked"
                   stroke="#10b981"
-                  strokeWidth={3}
-                  dot={{ fill: '#10b981', r: 5 }}
-                  activeDot={{ r: 7, fill: '#00B4D8' }}
+                  strokeWidth={2.5}
+                  dot={{ fill: '#10b981', r: 4 }}
+                  activeDot={{ r: 6, fill: '#10b981' }}
                 />
               </LineChart>
             </ResponsiveContainer>
             <div className="flex justify-center gap-6 mt-4">
               <div className="flex items-center gap-2">
-                <div className="h-3 w-3 rounded-full bg-[#00B4D8]"></div>
-                <span className="text-sm text-gray-400">Tasks Completed</span>
+                <div className="h-2.5 w-2.5 rounded-full bg-[#4f46e5]" />
+                <span className="text-xs font-medium text-muted-foreground">Tasks Completed</span>
               </div>
               <div className="flex items-center gap-2">
-                <div className="h-3 w-3 rounded-full bg-gray-900  "></div>
-                <span className="text-sm text-gray-400">Hours Worked</span>
+                <div className="h-2.5 w-2.5 rounded-full bg-[#10b981]" />
+                <span className="text-xs font-medium text-muted-foreground">Hours Worked</span>
               </div>
             </div>
           </CardContent>
         </Card>
 
         {/* Today's Tasks */}
-        <Card className="bg-white border border-gray-200 shadow-sm rounded-xl transition-all duration-300 hover:shadow-md hover:border-gray-300 overflow-hidden">
-          <CardHeader className="border-b border-gray-200 bg-white">
-            <CardTitle className="text-gray-900 flex items-center gap-2">
-              <ListTodo className="h-5 w-5 text-gray-900 group-hover:scale-110 transition-transform" />
+        <Card data-tour="employee-today-tasks" className="bg-card border-border shadow-sm overflow-hidden">
+          <CardHeader className="border-b border-border">
+            <CardTitle className="text-foreground flex items-center gap-2">
+              <ListTodo className="h-5 w-5 text-primary" />
               Today's Tasks
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-6">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg border border-gray-200 transition-all hover:bg-gray-100">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between p-4 bg-muted/40 rounded-lg border border-border">
                 <div className="flex items-center gap-3">
-                  <div className="h-12 w-12 rounded-full bg-gray-200 flex items-center justify-center">
-                    <Clock className="h-6 w-6 text-gray-700" />
+                  <div className="h-10 w-10 rounded-lg bg-slate-500/10 text-slate-600 dark:text-slate-300 flex items-center justify-center">
+                    <Clock className="h-5 w-5" />
                   </div>
                   <div>
-                    <div className="text-gray-900">Pending</div>
-                    <div className="text-xs text-gray-400">To be started</div>
+                    <div className="text-sm font-medium text-foreground">Pending</div>
+                    <div className="text-xs text-muted-foreground">To be started</div>
                   </div>
                 </div>
-                <div className="text-2xl text-gray-900">{todayTasks.pending}</div>
+                <div className="text-2xl font-bold tabular-nums text-foreground">{todayTasks.pending}</div>
               </div>
 
-              <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg border border-gray-200 transition-all hover:bg-gray-100">
+              <div className="flex items-center justify-between p-4 bg-muted/40 rounded-lg border border-border">
                 <div className="flex items-center gap-3">
-                  <div className="h-12 w-12 rounded-full bg-gray-200 flex items-center justify-center">
-                    <PlayCircle className="h-6 w-6 text-gray-900" />
+                  <div className="h-10 w-10 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                    <PlayCircle className="h-5 w-5" />
                   </div>
                   <div>
-                    <div className="text-gray-900">In Progress</div>
-                    <div className="text-xs text-gray-400">Currently working</div>
+                    <div className="text-sm font-medium text-foreground">In Progress</div>
+                    <div className="text-xs text-muted-foreground">Currently working</div>
                   </div>
                 </div>
-                <div className="text-2xl text-gray-900">{todayTasks.inProgress}</div>
+                <div className="text-2xl font-bold tabular-nums text-foreground">{todayTasks.inProgress}</div>
               </div>
 
-              <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg border border-gray-200 transition-all hover:bg-gray-100">
+              <div className="flex items-center justify-between p-4 bg-muted/40 rounded-lg border border-border">
                 <div className="flex items-center gap-3">
-                  <div className="h-12 w-12 rounded-full bg-gray-900  /10 flex items-center justify-center">
-                    <CheckCircle2 className="h-6 w-6 text-gray-700" />
+                  <div className="h-10 w-10 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                    <CheckCircle2 className="h-5 w-5" />
                   </div>
                   <div>
-                    <div className="text-gray-900">Completed</div>
-                    <div className="text-xs text-gray-400">Done today</div>
+                    <div className="text-sm font-medium text-foreground">Completed</div>
+                    <div className="text-xs text-muted-foreground">Done today</div>
                   </div>
                 </div>
-                <div className="text-2xl text-gray-900">{todayTasks.completed}</div>
+                <div className="text-2xl font-bold tabular-nums text-foreground">{todayTasks.completed}</div>
               </div>
 
               {overdueTasks.length > 0 && (
-                <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg border border-gray-200 transition-all hover:bg-gray-100">
+                <div className="flex items-center justify-between p-4 bg-rose-500/10 rounded-lg border border-rose-500/20">
                   <div className="flex items-center gap-3">
-                    <AlertCircle className="h-6 w-6 text-gray-700" />
-                    <div className="text-gray-900">Overdue Tasks</div>
+                    <div className="h-10 w-10 rounded-lg bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+                      <AlertCircle className="h-5 w-5" />
+                    </div>
+                    <div className="text-sm font-medium text-rose-700 dark:text-rose-300">Overdue Tasks</div>
                   </div>
-                  <div className="text-2xl text-gray-900">
+                  <div className="text-2xl font-bold tabular-nums text-rose-700 dark:text-rose-300">
                     {overdueTasks.length}
                   </div>
                 </div>
@@ -954,14 +997,7 @@ export function EmployeeDashboard({
 
             <Button
               variant="outline"
-              className="
-                w-full mt-4
-                border-gray-300 text-gray-900
-                hover:bg-gray-100
-                active:bg-gray-200
-                focus:ring-0 focus:ring-offset-0
-                transition-all
-              "
+              className="w-full mt-4"
               onClick={() => onNavigate('tasks')}
             >
               View All Tasks
@@ -969,163 +1005,164 @@ export function EmployeeDashboard({
           </CardContent>
         </Card>
 
-        {/* Notifications */}
-        <Card className="bg-white border border-gray-200 shadow-xl rounded-2xl overflow-hidden group">
-          <CardHeader className="border-b border-gray-200 bg-white">
-            <CardTitle className="text-gray-900 flex items-center justify-between">
+        {/* Notifications (Live from NotificationContext) */}
+        <Card className="bg-card border-border shadow-sm overflow-hidden">
+          <CardHeader className="border-b border-border">
+            <CardTitle className="text-foreground flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Bell className="h-5 w-5 text-gray-900 group-hover:scale-110 transition-transform" />
+                <Bell className="h-5 w-5 text-primary" />
                 Notifications
               </div>
-              <Badge className="bg-gray-400 text-white">3</Badge>
+              <Badge variant={unreadCount > 0 ? "default" : "secondary"}>
+                {unreadCount} unread
+              </Badge>
             </CardTitle>
           </CardHeader>
 
           <CardContent className="pt-4">
-            <div className="space-y-4">
-              {[
-                {
-                  id: 1,
-                  project: "Website Redesign",
-                  time: "10:15 AM",
-                  message: "New task assigned",
-                  due: "2025-12-30",
-                  priority: "HIGH",
-                  icon: <Info className="h-5 w-5 text-black" />
-                },
-                {
-                  id: 2,
-                  project: "Mobile App Launch",
-                  time: "Yesterday",
-                  message: "Project deadline approaching",
-                  due: "2025-12-28",
-                  priority: "URGENT",
-                  icon: <AlertTriangle className="h-5 w-5 text-black" />
-                },
-                {
-                  id: 3,
-                  project: "Marketing Campaign",
-                  time: "2 days ago",
-                  message: "Meeting rescheduled",
-                  due: "2026-01-02",
-                  priority: "LOW",
-                  icon: <CheckCircle className="h-5 w-5 text-black" />
-                }
-              ].map((notification) => {
-                const priorityStyles: Record<string, { bg: string; label: string }> = {
-                  LOW: { bg: "#6B7280", label: "LOW" },
-                  HIGH: { bg: "#F59E0B", label: "HIGH" },
-                  URGENT: { bg: "#EF4444", label: "URGENT" },
-                };
-                return (
-                  <div
-                    key={notification.id}
-                    className="relative flex justify-between items-start p-4 rounded-xl shadow border border-gray-100 bg-gray-50 hover:shadow-md transition-all"
-                  >
-                    <div className="flex items-start gap-3">
-                      <div className="flex items-center justify-center bg-white p-2 rounded-full shadow-md">
-                        {notification.icon}
-                      </div>
-
-                      <div className="flex flex-col">
-                        <p className="text-xs uppercase font-semibold text-gray-500">
-                          {notification.project}
-                        </p>
-                        <p className="text-sm font-bold text-gray-900">
-                          {notification.message}
-                        </p>
-
-                        <div className="flex gap-4 text-xs text-gray-600 mt-1">
-                          <span>Due: {notification.due}</span>
-                          <span>{notification.time}</span>
-                        </div>
-                      </div>
+            <div className="space-y-2.5">
+              {liveNotifications.slice(0, 4).map((notification) => (
+                <button
+                  key={notification.id}
+                  type="button"
+                  onClick={() => {
+                    if (!notification.is_read) {
+                      void markAsRead(notification.id);
+                    }
+                    if (notification.task_id) {
+                      onNavigate(
+                        notification.project_id
+                          ? `/projects/${notification.project_id}/tasks/${notification.task_id}`
+                          : `/tasks/${notification.task_id}`
+                      );
+                    } else {
+                      onNavigate('tasks');
+                    }
+                  }}
+                  className={`flex w-full justify-between items-start gap-3 p-3.5 rounded-xl border text-left transition-colors ${
+                    notification.is_read
+                      ? 'border-border bg-muted/25 hover:bg-muted/50'
+                      : 'border-primary/25 bg-primary/5 hover:bg-primary/10'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="flex items-center justify-center bg-card border border-border p-2 rounded-full shrink-0">
+                      {notification.type === 'TASK_DELETED' ? (
+                        <AlertTriangle className="h-4 w-4 text-rose-500" />
+                      ) : notification.type === 'TASK_STATUS_UPDATED' ? (
+                        <CheckCircle className="h-4 w-4 text-emerald-500" />
+                      ) : (
+                        <Info className="h-4 w-4 text-primary" />
+                      )}
                     </div>
-                    <span
-                      className="absolute top-2 right-2 text-white text-xs font-semibold px-2 py-0.5 rounded-full shadow"
-                      style={{ backgroundColor: priorityStyles[notification.priority].bg }}
-                    >
-                      {priorityStyles[notification.priority].label}
-                    </span>
+
+                    <div className="flex flex-col min-w-0">
+                      <p className="text-sm font-semibold text-foreground truncate">
+                        {notification.title}
+                      </p>
+                      <p className="text-xs text-muted-foreground line-clamp-2 mt-0.5">
+                        {notification.message}
+                      </p>
+                      <span className="text-[11px] text-muted-foreground mt-1">
+                        {new Date(notification.createdAt).toLocaleString()}
+                      </span>
+                    </div>
                   </div>
-                );
-              })}
+                  {!notification.is_read && (
+                    <span className="h-2 w-2 rounded-full bg-primary shrink-0 mt-1.5" />
+                  )}
+                </button>
+              ))}
+
+              {liveNotifications.length === 0 && (
+                <div className="flex flex-col items-center justify-center py-8 text-center">
+                  <CheckCircle className="h-8 w-8 text-emerald-500 mb-2" />
+                  <p className="text-sm font-medium text-foreground">All caught up!</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    New task assignments and updates will appear here.
+                  </p>
+                </div>
+              )}
             </div>
 
             <Button
               variant="outline"
-              className="
-                w-full mt-4
-                border-gray-300
-                bg-white
-                text-gray-900
-                hover:bg-white
-                hover:text-gray-900
-                active:bg-white
-                focus:bg-white
-                focus:ring-0
-                transition-all
-              "
+              className="w-full mt-4"
+              onClick={() => onNavigate('tasks')}
             >
-              View All Notifications
+              Go to My Tasks
             </Button>
           </CardContent>
         </Card>
       </div>
 
-      {/* Productivity Metrics */}
-      <Card className="bg-white border border-gray-200 shadow-sm rounded-xl">
-        <CardHeader className="border-b border-gray-200">
-          <CardTitle className="text-gray-900 flex items-center gap-2">
-            <TrendingUp className="h-5 w-5 text-gray-700" />
+      {/* Productivity Metrics (Live computed from dashboard stats) */}
+      <Card className="bg-card border-border shadow-sm">
+        <CardHeader className="border-b border-border">
+          <CardTitle className="text-foreground flex items-center gap-2">
+            <TrendingUp className="h-5 w-5 text-primary" />
             Productivity Insights
           </CardTitle>
         </CardHeader>
         <CardContent className="pt-6">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div
-              className="bg-gray-50 p-6 rounded-lg border border-gray-200 text-center
-                cursor-pointer
-                transition-all duration-200
-                hover:shadow-md
-                hover:scale-[1.02]
-                active:scale-[0.97] ">
-              <div className="text-3xl text-gray-900 mb-2">92%</div>
-              <div className="text-gray-500 text-sm">Task Completion Rate</div>
-            </div>
-            <div
-              className="bg-gray-50 p-6 rounded-lg border border-gray-200 text-center
-                cursor-pointer
-                transition-all duration-200
-                hover:shadow-md
-                hover:scale-[1.02]
-                active:scale-[0.97] ">
-              <div className="text-3xl text-gray-900 mb-2">37.5</div>
-              <div className="text-gray-500 text-sm">This Week</div>
-            </div>
-            <div
-              className="bg-gray-50 p-6 rounded-lg border border-gray-200 text-center
-                cursor-pointer
-                transition-all duration-200
-                hover:shadow-md
-                hover:scale-[1.02]
-                active:scale-[0.97] ">
-              <div className="text-3xl text-gray-900 mb-2">4.2h</div>
-              <div className="text-gray-500 text-sm">Avg.Task Duration</div>
-            </div>
-            <div
-              className="bg-gray-50 p-6 rounded-lg border border-gray-200 text-center
-                cursor-pointer
-                transition-all duration-200
-                hover:shadow-md
-                hover:scale-[1.02]
-                active:scale-[0.97] ">
-              <div className="text-3xl text-gray-900 mb-2">28</div>
-              <div className="text-gray-500 text-sm">Task This Month</div>
-            </div>
-          </div>
+          {(() => {
+            const totalAssigned =
+              (todayTasks.pending || 0) +
+              (todayTasks.inProgress || 0) +
+              (todayTasks.completed || 0);
+            const completionRate =
+              totalAssigned > 0
+                ? Math.round(((todayTasks.completed || 0) / totalAssigned) * 100)
+                : 0;
+            return (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="bg-muted/40 p-3.5 sm:p-5 rounded-xl border border-border text-center">
+                  <div className="text-2xl sm:text-3xl font-bold tabular-nums text-foreground mb-1">
+                    {completionRate}%
+                  </div>
+                  <div className="text-muted-foreground text-xs font-medium">
+                    Completion Rate
+                  </div>
+                </div>
+                <div className="bg-muted/40 p-3.5 sm:p-5 rounded-xl border border-border text-center">
+                  <div className="text-2xl sm:text-3xl font-bold tabular-nums text-foreground mb-1">
+                    {totalHours.toFixed(1)}h
+                  </div>
+                  <div className="text-muted-foreground text-xs font-medium">
+                    Hours Logged Today
+                  </div>
+                </div>
+                <div className="bg-muted/40 p-3.5 sm:p-5 rounded-xl border border-border text-center">
+                  <div className="text-2xl sm:text-3xl font-bold tabular-nums text-foreground mb-1">
+                    {todayTasks.completed}
+                  </div>
+                  <div className="text-muted-foreground text-xs font-medium">
+                    Completed Tasks
+                  </div>
+                </div>
+                <div className="bg-muted/40 p-3.5 sm:p-5 rounded-xl border border-border text-center">
+                  <div className="text-2xl sm:text-3xl font-bold tabular-nums text-foreground mb-1">
+                    {overdueTasks.length}
+                  </div>
+                  <div className="text-muted-foreground text-xs font-medium">
+                    Overdue Tasks
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={checkoutConfirmOpen}
+        onOpenChange={setCheckoutConfirmOpen}
+        title="Check Out for Today?"
+        description="Confirming check-out will end your current workday session. Make sure any tasks due today are updated."
+        confirmLabel="Check Out"
+        variant="destructive"
+        onConfirm={confirmCheckOut}
+      />
 
       {/* ---------------- Task Notes Modal ---------------- */}
       {showTaskModal && pendingTaskId && (
@@ -1134,29 +1171,28 @@ export function EmployeeDashboard({
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
         >
-          <div className="fixed inset-0 bg-black/40" onClick={() => setShowTaskModal(false)} />
-          <div className="relative w-full max-w-xl bg-white rounded-xl shadow-lg p-6 z-10">
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">Pending Task — Notes required</h3>
-            <p className="text-sm text-gray-600 mb-4">
-              You have a pending task that blocks sign-out. Update the task notes to mark progress (Task ID: <span className="font-mono">{pendingTaskId}</span>).
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-xs" onClick={() => setShowTaskModal(false)} />
+          <div className="relative w-full max-w-xl max-h-[90dvh] overflow-y-auto bg-card text-card-foreground border border-border rounded-xl shadow-lg p-4 sm:p-6 z-10">
+            <h3 className="text-lg font-semibold text-foreground mb-2">Pending Task — Notes required</h3>
+            <p className="text-sm text-muted-foreground mb-4">
+              You have a pending task that blocks sign-out. Update the task notes to mark progress (Task ID: <span className="font-mono text-foreground">{pendingTaskId}</span>).
             </p>
 
-            <label className="text-xs text-gray-500">Notes</label>
+            <label className="text-xs font-medium text-muted-foreground">Notes</label>
             <textarea
               value={taskNotesInput}
               onChange={(e) => setTaskNotesInput(e.target.value)}
               rows={6}
-              className="w-full mt-2 p-3 border rounded-md focus:outline-none focus:ring-2 focus:ring-[#00B4D8]"
+              className="w-full mt-2 p-3 bg-background text-foreground border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
               placeholder="Describe work done / reason why it's not completed..."
             />
 
-            {taskUpdateError && <div className="text-sm text-red-600 mt-2">{taskUpdateError}</div>}
-            {taskUpdateSuccess && <div className="text-sm text-green-600 mt-2">{taskUpdateSuccess}</div>}
+            {taskUpdateError && <div className="text-sm text-destructive mt-2">{taskUpdateError}</div>}
+            {taskUpdateSuccess && <div className="text-sm text-emerald-600 dark:text-emerald-400 mt-2">{taskUpdateSuccess}</div>}
 
-            <div className="flex items-center justify-end gap-3 mt-4">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 mt-4">
               <Button
                 variant="ghost"
-                className="text-gray-700"
                 onClick={() => {
                   setShowTaskModal(false);
                   setPendingTaskId(null);
@@ -1168,7 +1204,7 @@ export function EmployeeDashboard({
 
               <Button
                 onClick={() => updateTaskNotes(pendingTaskId, taskNotesInput)}
-                className="bg-[#10b981] hover:bg-[#10b981]/95 text-white"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
                 disabled={taskUpdateLoading || taskNotesInput.trim().length === 0}
               >
                 {taskUpdateLoading ? 'Updating...' : 'Update Notes & Retry Sign Out'}
